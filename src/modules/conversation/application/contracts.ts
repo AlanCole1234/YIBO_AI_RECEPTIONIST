@@ -11,7 +11,7 @@ import type {
 import type { ConversationUsageRecorder } from "../ports/conversation-usage.js";
 
 export interface AudioSink {
-  /** Finish a completed final turn, padding a transport packet if necessary. */
+  /** Finalize any completed audio turn; playback-idle still comes from the transport. */
   finishAudio?(assistantTurnId: string): void;
   onFirstAudioSent?(listener: (assistantTurnId: string) => void): () => void;
   write(frame: AudioFrame, assistantTurnId: string): Promise<void>;

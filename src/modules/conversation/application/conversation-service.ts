@@ -77,7 +77,7 @@ class ActiveConversationSession implements ConversationSession {
   private lastAudioTurn?: string;
   private audioComplete = false;
   private playbackIdle = false;
-  private ending?: { flushed: boolean; acknowledged: boolean; response: number; turn?: string; deadline: ReturnType<typeof setTimeout> };
+  private ending?: { acknowledged: boolean; response: number; turn?: string; deadline: ReturnType<typeof setTimeout> };
   private endTail?: ReturnType<typeof setTimeout>;
   private mutationPending = false;
   private mutationUncertain = false;
@@ -226,7 +226,12 @@ class ActiveConversationSession implements ConversationSession {
         this.checkCallEnd();
         return;
       case "assistant.audio_completed":
-        if (event.assistantTurnId === this.lastAudioTurn) this.audioComplete = true;
+        if (event.assistantTurnId && event.assistantTurnId === this.lastAudioTurn && !this.audioComplete) {
+          this.audioComplete = true;
+          // Ordinary questions also need their final partial RTP packet drained.
+          // Generation completion does not mean the caller has heard the audio.
+          this.dependencies.command.transport.outboundAudio.finishAudio?.(event.assistantTurnId);
+        }
         this.checkCallEnd();
         return;
       case "assistant.transcript":
@@ -325,7 +330,7 @@ class ActiveConversationSession implements ConversationSession {
       && !this.mutationUncertain;
     const requestFarewell = accepted && !this.ending && !this.lastAudioTurn;
     if (accepted && !this.ending) {
-      this.ending = { flushed: false, acknowledged: false, response: this.responseSequence + (requestFarewell ? 1 : 0),
+      this.ending = { acknowledged: false, response: this.responseSequence + (requestFarewell ? 1 : 0),
         ...(this.lastAudioTurn ? { turn: this.lastAudioTurn } : {}),
         deadline: setTimeout(() => { void this.fail({ code: "AUDIO_TRANSPORT_ERROR", message: "Final response playback did not complete" }); }, 45_000) };
     }
@@ -347,10 +352,6 @@ class ActiveConversationSession implements ConversationSession {
     if (!end || !end.turn || !end.acknowledged || end.response !== this.responseSequence || end.turn !== this.lastAudioTurn
       || !this.responseComplete || !this.audioComplete || this.activeTools
       || this.mutationUncertain || this.closePromise || this.completionSettled) return;
-    if (!end.flushed) {
-      end.flushed = true;
-      this.dependencies.command.transport.outboundAudio.finishAudio?.(end.turn);
-    }
     if (!this.isPlaybackIdle() || this.endTail) return;
     // The last PCMU packet represents 20 ms of sound after local UDP send completes.
     this.endTail = setTimeout(() => {
@@ -399,7 +400,6 @@ class ActiveConversationSession implements ConversationSession {
     const canDrain = supportsCallEnd(this.dependencies.command);
     if (canDrain && !this.ending) {
       this.ending = {
-        flushed: false,
         acknowledged: true,
         response: this.responseSequence + 1,
         deadline: setTimeout(() => { void this.fail({ code: "AUDIO_TRANSPORT_ERROR", message: "Final response playback did not complete" }); }, 45_000),

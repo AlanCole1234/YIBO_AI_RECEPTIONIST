@@ -60,6 +60,34 @@ beforeEach(() => { vi.spyOn(console, "log").mockImplementation(() => {}); });
 afterEach(async () => { for (const socket of sockets.splice(0)) socket.close(); await flush(); vi.restoreAllMocks(); });
 
 describe("Dev Voice harness lifecycle with the real call orchestrator", () => {
+  it("keeps ordinary browser replies open and rejects their stale drain during farewell", async () => {
+    const f = fixture(), socket = f.connect(); const id = await f.start(socket);
+    const session = f.runtime.latestSession;
+    session.emit({ type: "assistant.response_created", responseId: "question-response" });
+    session.emit({ type: "audio.delta", assistantTurnId: "question", frame: {
+      data: new Uint8Array([1, 2, 3, 4]), codec: "pcm16", sampleRate: 24_000, channels: 1,
+    } });
+    session.emit({ type: "assistant.audio_completed", assistantTurnId: "question" });
+    session.emit({ type: "assistant.audio_completed", assistantTurnId: "question" });
+    session.emit({ type: "assistant.response_done", status: "completed" });
+    await flush();
+    expect(socket.events("playback.finish")).toHaveLength(1);
+    const question = socket.events("playback.finish")[0]!;
+    socket.request({ type: "playback.idle", assistantTurnId: "question", requestId: question.requestId });
+    await flush();
+    expect(socket.events("conversation.closed")).toHaveLength(0);
+    await expect(f.callRepository.findByCallId(id)).resolves.toMatchObject({ state: "IN_CONVERSATION" });
+    await f.farewell();
+    expect(socket.events("playback.finish")).toHaveLength(2);
+    const farewell = socket.events("playback.finish")[1]!;
+    socket.request({ type: "playback.idle", assistantTurnId: "question", requestId: question.requestId });
+    await flush();
+    expect(socket.events("conversation.closed")).toHaveLength(0);
+    socket.request({ type: "playback.idle", assistantTurnId: "farewell", requestId: farewell.requestId });
+    await until(() => expect(socket.events("conversation.closed")).toHaveLength(1));
+    expect(session.closeCount).toBe(1);
+  });
+
   it("reports tool start, success and failure as distinct activity events", async () => {
     const f = fixture(), socket = f.connect(); await f.start(socket);
     const execution = { type: "tool.execution" as const, toolCallId: "service-info", name: "get_service_information" as const };
