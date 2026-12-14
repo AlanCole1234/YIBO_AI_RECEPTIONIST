@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TimezoneSelect from "./TimezoneSelect.vue";
 import { useUnsavedChanges } from "../services/unsaved-changes";
 import { computed, onMounted, ref } from "vue";
 import { createLocationEditor, newLocation, updateAvailabilitySuggestions, initializeLocationControls } from "../services/location-editor";
@@ -54,13 +55,13 @@ onMounted(load);
 
 <template>
   <section class="location-settings" aria-labelledby="locations-title">
-    <header class="settings-intro"><div><p class="eyebrow">Business settings</p><h2 id="locations-title">Locations & operating rules</h2><p>Everything the secretary and phone agent use to run this location.</p></div><span>Changes apply to new conversations and availability checks</span></header>
+    <header class="settings-intro"><div><p class="eyebrow">Business settings</p><h2 id="locations-title">Your business</h2><p>Set your business details, time zone, and opening hours.</p></div><span>Changes apply to new conversations and availability checks</span></header>
     <p v-if="state.error" role="alert">{{ state.error }}</p>
     <p v-if="state.saved" role="status">Location settings saved.</p>
     <button v-if="!state.draft || state.conflict" type="button" :disabled="state.busy" @click="load">{{ state.conflict ? 'Discard draft and load latest settings' : 'Retry loading' }}</button>
     <form v-if="state.draft" @submit.prevent="save" @input="state.saved = false" @change="state.saved = false">
       <fieldset class="settings-shell" :disabled="state.busy">
-        <legend>Location settings · version {{ state.version }}</legend>
+        <legend>Business settings</legend>
         <div class="location-toolbar"><label>Location<select v-model="selectedId"><option v-for="item in state.draft.locations" :key="item.id" :value="item.id">{{ item.name }}{{ item.active ? '' : ' (inactive)' }}</option></select></label>
         <button type="button" @click="addLocation">Add inactive location</button></div>
         <p class="help">A new location copies service offerings and booking policies, but starts with no phone numbers, professionals or calendar mapping. AI rules inherit business settings. Set up those assignments before activating it.</p>
@@ -68,7 +69,7 @@ onMounted(load);
           <div class="fields identity-fields">
             <label>Name<input v-model="location.name" required></label>
             <label class="check"><input v-model="location.active" type="checkbox">Active</label>
-            <label>Time zone (IANA)<input v-model="location.timezone" required placeholder="America/Denver"></label>
+            <TimezoneSelect v-model="location.timezone" />
             <label>Locale<input v-model="location.locale" required placeholder="en-US"></label>
             <label v-for="field in addressFields" :key="field.key">{{ field.label }}<input v-model="location.address[field.key]" :required="field.required" :maxlength="field.key === 'countryCode' ? 2 : undefined"></label>
           </div>
@@ -103,6 +104,7 @@ onMounted(load);
             <label>Slot interval (minutes)<select v-model.number="location.policies.slotIncrementMinutes"><option v-for="minutes in [5, 10, 15, 20, 30, 45, 60]" :key="minutes" :value="minutes">{{ minutes }}</option></select></label>
             <label v-for="field in policyFields" :key="field.key">{{ field.label }}<input v-model.number="location.policies[field.key]" type="number" :min="field.min" step="1" required></label>
           </div>
+          <details class="advanced business-advanced"><summary>Advanced Settings</summary>
           <h3>Availability suggestions</h3>
           <p class="help">Keep the requested period first. When it has few or no options, optionally offer verified alternatives after that period. These settings apply to availability searches and the agent at this location.</p>
           <label class="check"><input type="checkbox" :checked="suggestions.enabled" @change="changeSuggestions({ enabled: ($event.target as HTMLInputElement).checked })">Offer alternatives outside the requested period</label>
@@ -139,6 +141,7 @@ onMounted(load);
             <label>Destination type<select :value="location.transferDestination?.type ?? ''" @change="changeTransfer"><option value="">No destination</option><option value="PHONE_NUMBER">Phone number</option><option value="EXTENSION">Extension</option></select></label>
             <label v-if="location.transferDestination">{{ location.transferDestination.type === 'EXTENSION' ? 'Extension (digits)' : 'Phone number (international format)' }}<input v-model="location.transferDestination.value" required></label>
           </div>
+          </details>
         </template>
         <button class="primary save" :disabled="!editor.canSave.value">{{ state.busy ? 'Saving…' : 'Save location settings' }}</button>
       </fieldset>

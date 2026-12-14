@@ -38,6 +38,7 @@ describe("integrated phone booking through Google Calendar", () => {
     resetCallLiveness();
     const profile = structuredClone(DEVELOPMENT_US_BUSINESS);
     profile.locations[0]!.name = "Central Clinic";
+    profile.locations[0]!.timezone = "America/Chicago";
     profile.locations[0]!.defaultCalendarId = "central@example.test";
     profile.locations[0]!.services[0]!.price.amountMinor = 9500;
     const west = structuredClone(profile.locations[0]!);
@@ -112,7 +113,7 @@ describe("integrated phone booking through Google Calendar", () => {
         ]) }],
       } });
       const availability = await tool("availability", "check_availability", { service: "Consultation", employeeId: "employee-us-1",
-        rangeStart: "2026-09-21T00:00:00Z", rangeEnd: "2026-09-22T00:00:00Z", requestedStartAt: scenario.localStart });
+        rangeStart: "2026-09-21T00:00:00Z", rangeEnd: "2026-09-22T00:00:00Z", requestedLocalDateTime: scenario.localStart.slice(0, 16) });
       expect(availability).toMatchObject({ ok: true, data: { requestedTimeAvailable: true, requestedStartAt: scenario.utcStart } });
       expect(await tool("contact", "update_customer", { name: "Synthetic Patient", phone: "+12025550199" })).toMatchObject({ ok: true });
       const booking = { service: "Consultation", employeeId: "employee-us-1", startAt: scenario.localStart };

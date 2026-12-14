@@ -24,7 +24,8 @@ describe("booked calendar routing through phone and Google boundaries", () => {
       expect(await change()).toEqual(blocked);
       expect(await tool(first, "list_customer_appointments")).toMatchObject({ ok: true });
       for (const startAt of ["2026-09-21T16:30:00Z", "2026-09-21T17:00:00Z"]) {
-        expect(await tool(first, "reschedule_appointment", { appointmentReference: "upcoming-1", startAt })).toMatchObject({ ok: true });
+        const moved = await tool(first, "reschedule_appointment", { appointmentReference: "upcoming-1", startAt });
+        expect(moved, JSON.stringify(moved)).toMatchObject({ ok: true });
         expect(f.events.size).toBe(2);
         expect(f.events.get(neighbor.id)).toEqual(neighbor);
         expect(Date.parse(f.events.get(originalId)!.start.dateTime)).toBe(Date.parse(startAt));
@@ -37,8 +38,7 @@ describe("booked calendar routing through phone and Google boundaries", () => {
       expect(await tool(second, "cancel_appointment", { appointmentReference: "upcoming-1" })).toMatchObject({ ok: true });
       expect(f.events.size).toBe(0);
       expect(await change()).toMatchObject({ ok: true, value: { version: 2 } });
-      // Re-verify the new instant. An earlier check_availability stores requestedStartAt for this call
-      // and would otherwise override this later booking.
+      // Re-verify the new instant after the calendar mapping changes.
       expect(await available(first, "2026-09-21T19:00:00Z")).toMatchObject({ ok: true });
       expect(await tool(first, "create_appointment", { ...booking, startAt: "2026-09-21T19:00:00Z" })).toMatchObject({ ok: true });
       expect(f.events.size).toBe(1);

@@ -3,7 +3,7 @@ import { api, ApiError, type Appointment, type AppointmentLocation, type Slot } 
 import { availabilityRange } from "./availability-search.js";
 
 export function appointmentTime(value: string, timezone: string): string {
-  return new Intl.DateTimeFormat("en-US", { timeZone: timezone, dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  return new Intl.DateTimeFormat("en-US", { timeZone: timezone, year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(value));
 }
 export function createAppointmentEditor(client = api) {
   const state = reactive({ locations: [] as AppointmentLocation[], locationId: "", customerId: "", appointmentId: "",

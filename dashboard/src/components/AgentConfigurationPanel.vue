@@ -14,7 +14,7 @@ import { phoneTurnDetectionModes, validateAgentCapabilityFields } from "../servi
 import { prioritizeCollectionField, setConfirmationRequired, setToolEnabled } from "../services/agent-policy-controls";
 import { appointmentRules } from "../services/business-agent-controls";
 
-defineProps<{ locale: "es-MX" | "en-US" }>();
+const props = defineProps<{ locale: "es-MX" | "en-US"; advanced?: boolean }>();
 const emit = defineEmits<{ preview: [] }>();
 
 type Step = "identity" | "conversation" | "silence" | "abilities" | "confirmations" | "limits" | "instructions";
@@ -29,6 +29,7 @@ const steps: Array<{ id: Step; number: string; label: string }> = [
   { id: "limits", number: "06", label: "Limits" },
   { id: "instructions", number: "07", label: "Instructions" },
 ];
+const visibleSteps = computed(() => props.advanced ? steps : steps.filter(item => ["identity", "abilities", "instructions"].includes(item.id)));
 const locales = [
   ["es-MX", "Español · México"], ["es-US", "Español · Estados Unidos"],
   ["es-ES", "Español · España"], ["en-US", "English · United States"],
@@ -56,7 +57,7 @@ const modelCapabilities = ref<RealtimeModelCapability[]>([]);
 const step = ref<Step>("identity");
 useUnsavedChanges(() => Boolean(configuration.value) && JSON.stringify(configuration.value) !== baseline.value, () => saving.value || loading.value);
 
-const currentStep = computed(() => steps.findIndex((candidate) => candidate.id === step.value));
+const currentStep = computed(() => visibleSteps.value.findIndex((candidate) => candidate.id === step.value));
 const selectedCapability = computed(() => modelCapabilities.value.find(({ id }) => id === configuration.value?.conversation.model));
 const models = computed(() => modelCapabilities.value);
 const voices = computed(() => selectedCapability.value?.voices ?? []);
@@ -102,7 +103,7 @@ async function load(): Promise<void> {
 
 function selectStep(next: Step): void { step.value = next; }
 function move(offset: number): void {
-  const next = steps[Math.max(0, Math.min(steps.length - 1, currentStep.value + offset))];
+  const next = visibleSteps.value[Math.max(0, Math.min(visibleSteps.value.length - 1, currentStep.value + offset))];
   if (next) step.value = next.id;
 }
 
@@ -223,7 +224,7 @@ function errorMessage(caught: unknown): string {
   <section class="agent-config agent-config-v2" aria-labelledby="agent-config-title">
     <div class="config-intro">
       <div>
-        <p class="config-kicker">02 · AGENT SETTINGS</p>
+        <p class="config-kicker">AI RECEPTIONIST</p>
         <h2 id="agent-config-title">Fine-tune how YIBO talks.</h2>
         <p>Listen first, change one thing, then test again. Settings are saved for this business and apply to the next conversation.</p>
       </div>
@@ -238,23 +239,23 @@ function errorMessage(caught: unknown): string {
     <form v-else @submit.prevent="save">
       <fieldset :disabled="saving" style="border:0;padding:0;margin:0;min-width:0">
       <nav class="config-steps" aria-label="Configuration steps">
-        <button v-for="(item, index) in steps" :key="item.id" type="button"
+        <button v-for="(item, index) in visibleSteps" :key="item.id" type="button"
           :class="{ active: step === item.id, complete: index < currentStep }" @click="selectStep(item.id)">
-          <small>{{ item.number }}</small><span>{{ item.label }}</span>
+          <small>{{ String(index + 1).padStart(2, "0") }}</small><span>{{ item.label }}</span>
         </button>
       </nav>
 
       <div class="config-layout">
         <div class="config-stage">
           <section v-if="step === 'identity'" class="step-panel">
-            <div class="step-heading"><span>01</span><div><h3>Conversation personality</h3><p>Choose the model, voice, and language callers will hear.</p></div></div>
+            <div class="step-heading"><span>01</span><div><h3>Conversation personality</h3><p>Choose how your receptionist sounds to callers.</p></div></div>
             <div class="field-grid">
-              <label>Conversation model<select v-model="configuration.conversation.model" @change="selectModel"><option v-for="model in models" :key="model.id" :value="model.id">{{ model.label }} — {{ model.badge }}</option></select><small>{{ selectedCapability?.description }}</small><em v-if="fieldErrors.model" class="field-error">{{ fieldErrors.model }}</em></label>
+              <label v-if="props.advanced">Conversation model<select v-model="configuration.conversation.model" @change="selectModel"><option v-for="model in models" :key="model.id" :value="model.id">{{ model.label }} — {{ model.badge }}</option></select><small>{{ selectedCapability?.description }}</small><em v-if="fieldErrors.model" class="field-error">{{ fieldErrors.model }}</em></label>
               <label>YIBO voice<select v-model="configuration.audio.voice"><option v-for="voice in voices" :key="voice" :value="voice">{{ voice[0]?.toUpperCase() }}{{ voice.slice(1) }}</option></select><small>Only voices supported by this model are shown.</small><em v-if="fieldErrors.voice" class="field-error">{{ fieldErrors.voice }}</em></label>
               <label>Language and region<select v-model="configuration.identity.locale"><option v-for="candidate in locales" :key="candidate[0]" :value="candidate[0]">{{ candidate[1] }}</option></select><small>Adjusts pronunciation, vocabulary, dates, and times.</small></label>
-              <label>Reasoning<select v-model="configuration.conversation.reasoningEffort"><option v-for="effort in reasoningEfforts" :key="effort" :value="effort">{{ effort }}</option></select><small>Options come from the selected model.</small><em v-if="fieldErrors.reasoning" class="field-error">{{ fieldErrors.reasoning }}</em></label>
+              <label v-if="props.advanced">Reasoning<select v-model="configuration.conversation.reasoningEffort"><option v-for="effort in reasoningEfforts" :key="effort" :value="effort">{{ effort }}</option></select><small>Options come from the selected model.</small><em v-if="fieldErrors.reasoning" class="field-error">{{ fieldErrors.reasoning }}</em></label>
             </div>
-            <label class="token-control"><span>Maximum response length <output>{{ configuration.conversation.maxOutputTokens }} tokens</output></span><input v-model.number="configuration.conversation.maxOutputTokens" type="range" :min="outputLimits.uiMinimum" :max="outputLimits.maximum" :step="outputLimits.step"><small>This is a ceiling, not a target. Range and step come from the model registry.</small><em v-if="fieldErrors.maxOutputTokens" class="field-error">{{ fieldErrors.maxOutputTokens }}</em></label>
+            <label v-if="props.advanced" class="token-control"><span>Maximum response length <output>{{ configuration.conversation.maxOutputTokens }} tokens</output></span><input v-model.number="configuration.conversation.maxOutputTokens" type="range" :min="outputLimits.uiMinimum" :max="outputLimits.maximum" :step="outputLimits.step"><small>This is a ceiling, not a target. Range and step come from the model registry.</small><em v-if="fieldErrors.maxOutputTokens" class="field-error">{{ fieldErrors.maxOutputTokens }}</em></label>
             <div class="field-grid behavior-fields">
               <label>Brevity<select v-model="configuration.behavior.responseStyle.brevity"><option value="brief">Brief</option><option value="balanced">Balanced</option><option value="detailed">Detailed</option></select></label>
               <label>Tone<select v-model="configuration.behavior.responseStyle.tone"><option value="warm">Warm</option><option value="professional">Professional</option><option value="direct">Direct</option></select></label>
@@ -334,16 +335,16 @@ function errorMessage(caught: unknown): string {
             <label class="prompt-field">Active instructions<textarea v-model="configuration.identity.instructions" rows="12"></textarea><small>Do not include secrets or personal data. {{ configuration.identity.instructions.length }} characters.</small></label>
           </section>
 
-          <div class="step-actions"><button type="button" :disabled="currentStep === 0" @click="move(-1)">← Previous</button><span>Step {{ currentStep + 1 }} of {{ steps.length }}</span><button type="button" :disabled="currentStep === steps.length - 1" @click="move(1)">Next →</button></div>
+          <div class="step-actions"><button type="button" :disabled="currentStep === 0" @click="move(-1)">← Previous</button><span>Step {{ currentStep + 1 }} of {{ visibleSteps.length }}</span><button type="button" :disabled="currentStep === visibleSteps.length - 1" @click="move(1)">Next →</button></div>
         </div>
 
         <aside class="agent-preview">
           <small>PREVIEW</small><div class="voice-orb"><i></i><i></i><i></i><i></i><i></i></div>
-          <h3>{{ selectedCapability?.label ?? configuration.conversation.model }}</h3><p>Voice <strong>{{ configuration.audio.voice }}</strong> · {{ configuration.identity.locale }}</p>
+          <h3>{{ advanced ? (selectedCapability?.label ?? configuration.conversation.model) : 'Your receptionist' }}</h3><p>Voice <strong>{{ configuration.audio.voice }}</strong> · {{ configuration.identity.locale }}</p>
           <blockquote>“{{ configuration.identity.locale.startsWith('en') ? "Hello, I'm YIBO. How can I help?" : 'Hola, soy YIBO. ¿En qué puedo ayudarte?' }}”</blockquote>
-          <button type="button" class="preview-button" @click="emit('preview')">Open saved-settings Voice Lab</button>
+          <button type="button" class="preview-button" @click="emit('preview')">Test receptionist</button>
           <small class="preview-note">Uses the real OpenAI voice and may incur API charges. Save your edits first; this preview uses saved settings, not unsaved changes. Audio starts only when you start the Voice Test.</small>
-          <dl><div><dt>Response</dt><dd>{{ configuration.conversation.maxOutputTokens }} max tokens</dd></div><div><dt>Capabilities</dt><dd>{{ activeToolCount }} active</dd></div><div><dt>Protection</dt><dd>Trusted context</dd></div></dl>
+          <dl v-if="advanced"><div><dt>Response</dt><dd>{{ configuration.conversation.maxOutputTokens }} max tokens</dd></div><div><dt>Capabilities</dt><dd>{{ activeToolCount }} active</dd></div><div><dt>Protection</dt><dd>Trusted context</dd></div></dl>
         </aside>
       </div>
 

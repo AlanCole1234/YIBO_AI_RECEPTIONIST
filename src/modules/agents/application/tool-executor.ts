@@ -13,10 +13,10 @@ import type {
   ToolExecutor,
 } from "./contracts.js";
 import { resolveNaturalDateRange } from "../domain/natural-date-range.js";
-import { dateTimeInTimezone, normalizeDateTimeForTimezone } from "../../scheduling/domain/time.js";
+import { dateTimeInTimezone, localTimeCandidates, normalizeDateTimeForTimezone } from "../../scheduling/domain/time.js";
 
 type Input = Record<string, unknown>;
-type ConfirmableAvailability = { requestedStartAt?: string; availableStartAts: string[] };
+type ConfirmableAvailability = { timezone?: string; requestedStartAt?: string; availableStartAts: string[] };
 
 export class ToolExecutorImpl implements ToolExecutor {
   private readonly confirmableAvailabilityByCall = new Map<string, ConfirmableAvailability>();
@@ -165,12 +165,33 @@ export class ToolExecutorImpl implements ToolExecutor {
 
   private async checkAvailability(context: ToolExecutionContext, call: AgentToolCall) {
     const input = call.arguments as Input;
-    if (!exactKeys(input, ["service", "employeeId", "dateExpression", "rangeStart", "rangeEnd", "requestedStartAt"], []) ||
+    this.confirmableAvailabilityByCall.delete(trustedToolScope(context));
+    if (!exactKeys(input, ["service", "employeeId", "dateExpression", "rangeStart", "rangeEnd", "requestedStartAt", "requestedLocalDateTime", "requestedTimezone", "requestedOccurrence"], []) ||
         (input.service !== undefined && !text(input.service)) ||
         (input.employeeId !== undefined && !text(input.employeeId)) ||
         (input.requestedStartAt !== undefined && !dateTime(input.requestedStartAt))) {
       return invalid(call, "A patient-facing service and either dateExpression or rangeStart/rangeEnd are required");
     }
+    const requestBusiness = await this.businesses?.getLocation(context.tenantId, context.locationId);
+    const requestedZone = input.requestedTimezone ?? (requestBusiness?.ok ? requestBusiness.value.location.timezone : undefined);
+    if (input.requestedTimezone !== undefined) {
+      if (!text(input.requestedTimezone) || !text(input.requestedLocalDateTime)) return invalid(call, "Supply the caller's local date/time with their explicitly stated IANA timezone.");
+      try { new Intl.DateTimeFormat("en", { timeZone: input.requestedTimezone }); } catch { return invalid(call, "Ask the caller to clarify their timezone."); }
+    }
+    if (input.requestedLocalDateTime !== undefined && (input.requestedStartAt !== undefined || !text(input.requestedLocalDateTime)
+      || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(input.requestedLocalDateTime))) {
+      return invalid(call, "Send the requested local date and time without a UTC offset. Never calculate an offset yourself.");
+    }
+    if (input.requestedOccurrence !== undefined && !["first", "second"].includes(String(input.requestedOccurrence))) return invalid(call, "Choose the first or second occurrence only after asking the caller.");
+    let localRequest = text(input.requestedLocalDateTime) && typeof requestedZone === "string"
+      ? normalizeDateTimeForTimezone(input.requestedLocalDateTime, requestedZone) : undefined;
+    if (text(input.requestedLocalDateTime) && typeof requestedZone === "string" && input.requestedOccurrence !== undefined) {
+      const values = input.requestedLocalDateTime.split(/[-T:]/).map(Number);
+      const candidates = localTimeCandidates({ year: values[0]!, month: values[1]!, day: values[2]!, hour: values[3]!, minute: values[4]! }, requestedZone);
+      if (candidates.length !== 2) return invalid(call, "An occurrence choice applies only to a repeated daylight-saving hour.");
+      localRequest = candidates[input.requestedOccurrence === "first" ? 0 : 1];
+    }
+    if (input.requestedLocalDateTime !== undefined && !localRequest) return toolError(call, "TIME_CLARIFICATION_REQUIRED", "That time is invalid or ambiguous because of daylight saving. Ask the caller to clarify; never shift it.", false);
     const serviceId = await this.resolveServiceId(context.tenantId, context.locationId, input.service);
     if (!serviceId) return toolError(call, "SERVICE_NOT_FOUND", "Ask the caller whether this is for a cleaning or a consultation.", false);
     const testMode = this.enabledTestCalls.has(trustedToolScope(context));
@@ -181,7 +202,7 @@ export class ToolExecutorImpl implements ToolExecutor {
     const absoluteRange = dateTime(input.rangeStart) && dateTime(input.rangeEnd)
       ? await this.normalizeRange(context.tenantId, context.locationId, input.rangeStart, input.rangeEnd)
       : undefined;
-    const naturalRange = text(input.dateExpression) ? await this.resolveDateExpression(context.tenantId, context.locationId, input.dateExpression) : undefined;
+    const naturalRange = text(input.dateExpression) ? await this.resolveDateExpression(context.tenantId, context.locationId, input.dateExpression, text(input.requestedTimezone) ? input.requestedTimezone : undefined) : undefined;
     if ((absoluteRange && naturalRange) || (!absoluteRange && !naturalRange)) {
       return invalid(call, "Provide either a valid dateExpression or valid rangeStart and rangeEnd");
     }
@@ -230,7 +251,9 @@ export class ToolExecutorImpl implements ToolExecutor {
         selectedLocalDateTime: selected?.dateTime,
       });
     }
-    const requestedStartAt = text(input.requestedStartAt)
+    const requestedStartAt = localRequest
+      ? await this.normalizeDateTime(context.tenantId, context.locationId, localRequest.toISOString())
+      : text(input.requestedStartAt)
       ? await this.normalizeDateTime(context.tenantId, context.locationId, input.requestedStartAt)
       : undefined;
     if (text(input.requestedStartAt) && !requestedStartAt) return invalid(call, "requestedStartAt must be a valid clinic-local or offset-aware datetime");
@@ -240,14 +263,15 @@ export class ToolExecutorImpl implements ToolExecutor {
     if (requestedStartAt) {
       calendarLog("calendar.requested_time.parsed", {
         tenantId: context.tenantId,
-        userRequestedLocalTime: input.requestedStartAt,
+        userRequestedLocalTime: input.requestedLocalDateTime ?? input.requestedStartAt,
         clinicIanaTimezone: requestedStartAt.timeZone,
         parsedLocalDateTime: requestedStartAt.dateTime,
         parsedUtcDateTime: requestedStartAt.instant,
       });
     }
     this.confirmableAvailabilityByCall.set(trustedToolScope(context), {
-      ...(requested?.ok ? { requestedStartAt: requestedStartAt?.instant } : {}),
+      ...(business?.ok ? { timezone: business.value.location.timezone } : {}),
+      ...(requestedStartAt ? { requestedStartAt: requestedStartAt.instant } : {}),
       availableStartAts: visibleSlots.map((slot) => slot.startAt),
     });
     const businessLocale = business?.ok ? business.value.location.locale : "en";
@@ -276,15 +300,22 @@ export class ToolExecutorImpl implements ToolExecutor {
         slots: publicSlots,
         earliestSlot: publicSlots[0] ?? null,
         ...(naturalRange ? { resolvedDate: naturalRange.label } : {}),
-        ...(requestedStartAt ? { requestedStartAt: requestedStartAt.instant, requestedTimeAvailable: requested?.ok ?? false } : {}),
+        ...(requestedStartAt ? {
+          requestedStartAt: requestedStartAt.instant, requestedTimeAvailable: requested?.ok ?? false,
+          requestedTimezone: requestedZone,
+          callerDisplayStart: typeof requestedZone === "string" ? formatSpokenDateTime(requestedStartAt.instant, requestedZone, businessLocale) : undefined,
+          requestedLocalDateTime: input.requestedLocalDateTime,
+          requestedSlot: requested?.ok ? { ...requested.value, timezone: requestedStartAt.timeZone,
+            displayStart: formatSpokenDateTime(requestedStartAt.instant, requestedStartAt.timeZone, businessLocale) } : null,
+        } : {}),
       },
     };
   }
 
-  private async resolveDateExpression(tenantId: string, locationId: string, expression: string) {
+  private async resolveDateExpression(tenantId: string, locationId: string, expression: string, requestedTimezone?: string) {
     const business = await this.businesses?.getLocation(tenantId, locationId);
     if (!business?.ok) return undefined;
-    return resolveNaturalDateRange(expression, this.clock.now(), business.value.location.timezone) ?? undefined;
+    return resolveNaturalDateRange(expression, this.clock.now(), requestedTimezone ?? business.value.location.timezone) ?? undefined;
   }
 
   private async normalizeRange(tenantId: string, locationId: string, rangeStart: string, rangeEnd: string) {
@@ -355,7 +386,13 @@ export class ToolExecutorImpl implements ToolExecutor {
     const normalizedStartAt = await this.normalizeDateTime(context.tenantId, context.locationId, input.startAt);
     if (!normalizedStartAt) return invalid(call, "startAt must be a valid clinic-local or offset-aware datetime");
     const availability = this.confirmableAvailabilityByCall.get(trustedToolScope(context));
-    const confirmedStartAt = availability?.requestedStartAt ?? normalizedStartAt.instant;
+    if (availability?.timezone && availability.timezone !== normalizedStartAt.timeZone) {
+      return toolError(call, "TIMEZONE_CHANGED", "The business timezone changed after availability was checked. Explain the current timezone and confirm the requested time again.", false);
+    }
+    const confirmedStartAt = normalizedStartAt.instant;
+    if (availability?.requestedStartAt && availability.requestedStartAt !== confirmedStartAt) {
+      return toolError(call, "REQUESTED_TIME_MISMATCH", "This differs from the requested time. Do not book or silently substitute a time. Confirm the intended time and timezone with the caller, then check that exact time again.", false);
+    }
     // A time returned by calendar availability is an authoritative instant. If the
     // model rebuilds it (for example, by adding Z to a local 3 PM), never turn that
     // different instant into an appointment.
@@ -396,6 +433,7 @@ export class ToolExecutorImpl implements ToolExecutor {
     if (result.value.status !== "CONFIRMED") {
       return toolError(call, "APPOINTMENT_NOT_CONFIRMED", "The appointment is not confirmed. Do not present it as booked.", false);
     }
+    this.confirmableAvailabilityByCall.delete(trustedToolScope(context));
     if (testMode) this.testAppointmentsByCall.set(trustedToolScope(context), [...(this.testAppointmentsByCall.get(trustedToolScope(context)) ?? []), result.value.id]);
     const business = await this.businesses?.getLocation(context.tenantId, context.locationId);
     const locale = business?.ok ? business.value.location.locale : "en";
@@ -524,6 +562,16 @@ export class ToolExecutorImpl implements ToolExecutor {
     }
     const normalizedStartAt = await this.normalizeDateTime(context.tenantId, context.locationId, input.startAt);
     if (!normalizedStartAt) return invalid(call, "startAt must be a valid clinic-local or offset-aware datetime");
+    const availability = this.confirmableAvailabilityByCall.get(trustedToolScope(context));
+    if (availability?.timezone && availability.timezone !== normalizedStartAt.timeZone) {
+      return toolError(call, "TIMEZONE_CHANGED", "The business timezone changed after availability was checked. Explain the current timezone and confirm the requested time again.", false);
+    }
+    if (availability?.requestedStartAt && availability.requestedStartAt !== normalizedStartAt.instant) {
+      return toolError(call, "REQUESTED_TIME_MISMATCH", "The new time differs from the requested time. Clarify with the caller and check the exact time again; do not reschedule.", false);
+    }
+    if (availability && !availability.requestedStartAt && !availability.availableStartAts.includes(normalizedStartAt.instant)) {
+      return toolError(call, "SLOT_NOT_REVALIDATED", "Check the exact new time before rescheduling.", false);
+    }
     calendarLog("calendar.appointment.reschedule_requested", {
       tenantId: context.tenantId,
       locationId: context.locationId,
@@ -547,6 +595,7 @@ export class ToolExecutorImpl implements ToolExecutor {
         : appointmentConflictMessage(result.error.code) ?? "The appointment could not be rescheduled. Do not claim it was changed.";
       return toolError(call, result.error.code, message, retryable);
     }
+    this.confirmableAvailabilityByCall.delete(trustedToolScope(context));
     reference!.version = result.value.version ?? reference!.version + 1;
     calendarLog("calendar.appointment.reschedule_completed", {
       tenantId: context.tenantId, appointmentId: result.value.id, startAt: result.value.startAt,

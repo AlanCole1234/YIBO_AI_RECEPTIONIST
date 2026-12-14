@@ -19,8 +19,8 @@ import { createUnsavedChanges, unsavedChangesKey } from "./services/unsaved-chan
 const leaveGuard = createUnsavedChanges(message => window.confirm(message), message => window.alert(message));
 provide(unsavedChangesKey, leaveGuard);
 
-type Section = "office" | "overview" | "agent" | "customers" | "availability" | "team-availability" | "appointments" | "settings" | "catalog" | "calendars";
-const section = ref<Section>("office");
+type Section = "office" | "overview" | "agent" | "customers" | "availability" | "team-availability" | "appointments" | "settings" | "catalog" | "calendars" | "advanced";
+const section = ref<Section>("overview");
 const adminSession = createAdminSession();
 const auth = adminSession.state;
 const readOnly = computed(() => auth.principal?.roles.includes("read_only") ?? false);
@@ -44,10 +44,24 @@ leaveGuard.register({ dirty: () => false, busy: () => busy.value });
 // The dashboard is intentionally English even if an older business profile has a Spanish locale.
 const locale = computed(() => "en-US" as const);
 const copy = computed(() => messages[locale.value]);
-const navItems = computed(() => ([
-  ["office", "Office schedule"], ["overview", copy.value.overview], ["agent", copy.value.agent], ["customers", copy.value.customers],
-  ["availability", copy.value.availability], ["team-availability", "Team availability"], ["appointments", copy.value.appointments], ["settings", "Settings"], ["catalog", "Services & professionals"], ["calendars", "Calendar mappings"],
-] as Array<[Section, string]>).filter(([candidate]) => canAccessSection(candidate)));
+const groups: Array<{ id: Section; label: string; sections: Section[] }> = [
+  { id: "overview", label: "Dashboard", sections: ["overview"] },
+  { id: "office", label: "Calendar", sections: ["office", "appointments", "availability", "team-availability"] },
+  { id: "agent", label: "AI Receptionist", sections: ["agent"] },
+  { id: "settings", label: "Settings", sections: ["settings", "catalog", "calendars", "customers", "advanced"] },
+];
+const activeGroup = computed(() => groups.find(group => group.sections.includes(section.value))!);
+const navItems = computed(() => groups.filter(group => group.sections.some(canAccessSection)));
+const sectionLabels: Partial<Record<Section, string>> = {
+  office: "Schedule", appointments: "Appointments", availability: "Book appointment", "team-availability": "Team availability",
+  settings: "Business", catalog: "Services & team", calendars: "Google Calendar", customers: "Customers", advanced: "Advanced Settings",
+};
+const subnav = computed(() => activeGroup.value.sections.filter(candidate => candidate !== "advanced" && canAccessSection(candidate)));
+function chooseGroup(id: Section) {
+  const group = groups.find(group => group.id === id)!;
+  const target = group.sections.find(canAccessSection);
+  if (target) chooseSection(target);
+}
 const t = (key: MessageKey): string => copy.value[key];
 
 onMounted(async () => {
@@ -88,7 +102,7 @@ async function logout(): Promise<void> {
 }
 
 function canAccessSection(candidate: Section): boolean {
-  return !["agent", "settings", "catalog", "calendars"].includes(candidate) || adminSession.can("tenant_admin");
+  return !["agent", "settings", "catalog", "calendars", "advanced"].includes(candidate) || adminSession.can("tenant_admin");
 }
 
 function chooseSection(value: Section, locationId = ""): void {
@@ -141,56 +155,61 @@ function statusLabel(status: string): string {
   <AdminLogin v-else-if="auth.phase === 'anonymous'" :busy="auth.busy" :error="auth.error" @submit="login" />
   <div v-else class="shell">
     <aside class="sidebar">
-      <div class="brand"><span class="brand-mark">Y</span><div><strong>YIBO</strong><small>Welcome studio</small></div></div>
+      <div class="brand"><span class="brand-mark">Y</span><div><strong>YIBO</strong><small>Your business, connected</small></div></div>
       <nav aria-label="Main navigation">
         <button v-for="item in navItems"
-          :key="item[0]" :class="{ active: section === item[0] }" @click="chooseSection(item[0])">
-          <span class="nav-dot"></span>{{ item[1] }}
+          :key="item.id" :class="{ active: activeGroup.id === item.id }" :aria-current="activeGroup.id === item.id ? 'page' : undefined" @click="chooseGroup(item.id)">
+          <span class="nav-dot"></span>{{ item.label }}
         </button>
       </nav>
       <div class="sidebar-account">
-        <div><strong>{{ auth.principal?.subject }}</strong><small>{{ auth.principal?.roles[0]?.replaceAll('_', ' ') }}</small></div>
+        <div><strong>{{ adminSession.can('tenant_admin') ? 'Business owner' : 'Team member' }}</strong><small>{{ auth.principal?.roles[0]?.replaceAll('_', ' ') }}</small></div>
         <button type="button" :disabled="auth.busy" @click="logout">Sign out</button>
       </div>
-      <div class="sidebar-status"><span :class="['status-dot', { online: apiOnline }]"></span>{{ apiOnline ? t('apiConnected') : t('apiOffline') }}</div>
+      <div class="sidebar-status"><span :class="['status-dot', { online: apiOnline }]"></span>{{ apiOnline ? 'Workspace online' : 'Connection unavailable' }}</div>
     </aside>
 
     <main>
-      <header v-if="['appointments', 'availability', 'catalog', 'calendars'].includes(section)"><div><p class="eyebrow">{{ t('localEnvironment') }}</p><h1>{{ business?.name ?? 'YIBO Demo Clinic' }}</h1></div><span v-if="['catalog', 'calendars'].includes(section)" class="timezone">{{ business?.timezone ?? 'America/Merida' }}</span></header>
+      <nav v-if="subnav.length > 1" class="workspace-tabs" :aria-label="`${activeGroup.label} sections`">
+        <button v-for="candidate in subnav" :key="candidate" :class="{ active: section === candidate }" :aria-current="section === candidate ? 'page' : undefined" @click="chooseSection(candidate)">{{ sectionLabels[candidate] }}</button>
+        <button v-if="activeGroup.id === 'settings' && adminSession.can('tenant_admin')" :class="{ active: section === 'advanced' }" @click="chooseSection('advanced')">Advanced Settings</button>
+      </nav>
+      <header v-if="['appointments', 'availability', 'catalog', 'calendars'].includes(section)"><div><p class="eyebrow">Your workspace</p><h1>{{ business?.name ?? 'YIBO Demo Clinic' }}</h1></div><span v-if="['catalog', 'calendars'].includes(section)" class="timezone">{{ business?.timezone ?? 'America/Denver' }}</span></header>
       <p v-if="globalError" class="alert" role="alert">{{ globalError }}</p>
 
       <section v-if="section === 'office'" class="view office-view"><OfficeWorkspace :read-only="readOnly" /></section>
 
       <section v-else-if="section === 'overview'" class="view home-view">
         <div class="home-intro">
-          <div><p class="eyebrow">{{ t('localEnvironment') }}</p><h1>{{ business?.name ?? 'YIBO Demo Clinic' }}</h1><p>{{ t('homeSubtitle') }}</p></div>
-          <div class="home-actions"><span :class="['pill', { success: readiness?.ready }]">{{ readiness?.ready ? t('systemReady') : 'Setup required' }}</span><button class="primary" @click="chooseSection('agent')">{{ t('testAgent') }} <span aria-hidden="true">→</span></button></div>
+          <div><p class="eyebrow">Your workspace</p><h1>{{ business?.name ?? 'YIBO Demo Clinic' }}</h1><p>Your appointments and receptionist, all in one place.</p></div>
+          <div class="home-actions"><button class="primary" v-if="!readOnly" @click="chooseSection('availability')">Book appointment</button><button @click="chooseSection('office')">View calendar</button><span :class="['pill', { success: readiness?.ready }]">{{ readiness?.ready ? t('systemReady') : 'Setup required' }}</span><button v-if="adminSession.can('tenant_admin')" @click="chooseSection('agent')">Test receptionist <span aria-hidden="true">→</span></button></div>
         </div>
         <div class="home-dashboard">
           <section class="home-snapshot" aria-labelledby="home-status-title">
-            <div class="home-snapshot-heading"><div><p class="eyebrow">{{ t('overview') }}</p><h2 id="home-status-title">{{ t('operationalConfiguration') }}</h2></div><span class="timezone">{{ business?.timezone ?? 'America/Merida' }}</span></div>
+            <div class="home-snapshot-heading"><div><p class="eyebrow">{{ t('overview') }}</p><h2 id="home-status-title">{{ t('operationalConfiguration') }}</h2></div><span class="timezone">{{ business?.timezone ?? 'America/Denver' }}</span></div>
             <div class="home-metrics">
               <article><span>{{ t('services') }}</span><strong>{{ business?.services.length ?? '—' }}</strong><small>{{ t('configured') }}</small></article>
               <article><span>{{ t('professionals') }}</span><strong>{{ business?.employees.length ?? '—' }}</strong><small>{{ t('active') }}</small></article>
-              <article><span>{{ t('timezone') }}</span><strong class="metric-text">{{ business?.timezone ?? '—' }}</strong><small>{{ t('sourceOfTruth') }}</small></article>
+              <article><span>{{ t('timezone') }}</span><strong class="metric-text">{{ business?.timezone ?? '—' }}</strong><small>Business time</small></article>
             </div>
           </section>
           <article class="home-calendar">
             <div class="calendar-mark" aria-hidden="true"><span></span><b>31</b></div>
-            <div><p class="eyebrow">Google Calendar</p><h3>{{ googleCalendar.connected ? 'Connected' : googleCalendar.configured ? t('calendarSetup') : t('calendarMissing') }}</h3><p v-if="googleCalendar.connected">{{ t('calendarReadyHelp') }}</p><p v-else-if="googleCalendar.configured">{{ t('calendarSetupHelp') }}</p><p v-else>{{ t('calendarMissingHelp') }}</p></div>
+            <div><p class="eyebrow">Google Calendar</p><h3>{{ googleCalendar.connected ? 'Connected' : googleCalendar.configured ? t('calendarSetup') : t('calendarMissing') }}</h3><p v-if="googleCalendar.connected">{{ t('calendarReadyHelp') }}</p><p v-else-if="googleCalendar.configured">{{ t('calendarSetupHelp') }}</p><p v-else>Connect your calendar in Settings to start taking appointments.</p></div>
             <span v-if="googleCalendar.connected" class="pill success">Connected</span><button v-else-if="googleCalendar.configured" class="primary" :disabled="busy" @click="connectGoogleCalendar">Reconnect Google Calendar</button><span v-else class="pill">{{ t('notConfigured') }}</span>
           </article>
-          <article v-if="readiness" class="home-calendar"><div><p class="eyebrow">Go-live readiness</p><h3>{{ readiness.ready ? 'Ready for pilot checks' : 'Setup required' }}</h3><p v-if="readiness.blockers.length">{{ readiness.blockers.join(' · ') }}</p><p v-else>Core providers and location relationships are configured.</p><ul><li v-for="item in readiness.locations" :key="item.id">{{ item.name }}: {{ item.ready ? 'Ready' : item.issues.join(', ') }}</li></ul></div><span :class="['pill', { success: readiness.ready }]">{{ readiness.ready ? 'Ready' : 'Needs setup' }}</span></article>
+
         </div>
         <div class="two-column home-details">
-          <article class="panel"><h3>{{ t('availableServices') }}</h3><div v-for="service in business?.services" :key="service.id" class="list-row"><div><strong>{{ service.name }}</strong><small>{{ service.id }}</small></div><span>{{ service.durationMinutes }} min</span></div></article>
+          <article class="panel"><h3>{{ t('availableServices') }}</h3><div v-for="service in business?.services" :key="service.id" class="list-row"><div><strong>{{ service.name }}</strong></div><span>{{ service.durationMinutes }} min</span></div></article>
           <article class="panel"><h3>{{ t('businessHours') }}</h3><div v-for="hours in business?.openingHours" :key="hours.dayOfWeek" class="list-row"><strong>{{ copy.days[hours.dayOfWeek] }}</strong><span>{{ hours.startTime }} — {{ hours.endTime }}</span></div></article>
         </div>
       </section>
 
-      <section v-else-if="section === 'agent'" class="view agent-view">
+      <section v-else-if="section === 'agent' || section === 'advanced'" class="view agent-view">
         <AgentVoiceLab v-if="previewVisible" :expected-tenant-id="auth.principal?.tenantId" />
-        <AgentConfigurationPanel :locale="locale" @preview="showVoicePreview" />
+          <article v-if="readiness && section === 'advanced'" class="home-calendar"><div><p class="eyebrow">Go-live readiness</p><h3>{{ readiness.ready ? 'Ready for pilot checks' : 'Setup required' }}</h3><p v-if="readiness.blockers.length">{{ readiness.blockers.join(' · ') }}</p><p v-else>Core providers and location relationships are configured.</p><ul><li v-for="item in readiness.locations" :key="item.id">{{ item.name }}: {{ item.ready ? 'Ready' : item.issues.join(', ') }}</li></ul></div><span :class="['pill', { success: readiness.ready }]">{{ readiness.ready ? 'Ready' : 'Needs setup' }}</span></article>
+        <AgentConfigurationPanel :key="section" :advanced="section === 'advanced'" :locale="locale" @preview="showVoicePreview" />
       </section>
 
       <section v-else-if="section === 'customers'" class="view">

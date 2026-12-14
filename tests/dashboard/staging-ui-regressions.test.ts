@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Customer, type api } from "../../dashboard/src/services/api.js";
 import * as unsavedChanges from "../../dashboard/src/services/unsaved-changes.js";
 import { messages } from "../../dashboard/src/i18n.js";
+import * as availabilitySearch from "../../dashboard/src/services/availability-search.js";
 import { appointmentErrorMessage } from "../../dashboard/src/services/appointment-editor.js";
 import { DefaultCustomerService, InMemoryCustomerRepository } from "../../src/modules/customers/index.js";
 
@@ -112,7 +113,7 @@ function officeFixture() {
     customerHistory: vi.fn(async () => ({ appointments: [] })),
   };
   const office = setup<OfficeState>("components/OfficeWorkspace.vue", {
-    "../services/api": { api: client, ApiError }, "../services/appointment-editor": { appointmentErrorMessage },
+    "../services/api": { api: client, ApiError }, "../services/appointment-editor": { appointmentErrorMessage }, "../services/availability-search": availabilitySearch,
   });
   office.customerDraft.value = { name: "Synthetic acceptance", phone: "+1 (202) 555-0183", email: "", preferredLanguage: "en", emailOptIn: false };
   return { office, client };

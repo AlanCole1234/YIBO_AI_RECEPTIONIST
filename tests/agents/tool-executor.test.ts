@@ -405,7 +405,7 @@ describe("ToolExecutorImpl", () => {
     }));
   });
 
-  it("books the verified 3:00 PM availability instant instead of a reconstructed 3:00 PM UTC value", async () => {
+  it("rejects a reconstructed UTC booking time instead of silently replacing it", async () => {
     const { appointments, createAppointment, findAvailableSlots } = fixture();
     const validateSlot = vi.fn(async (query: { startAt: string; employeeId: string }) => success({
       employeeId: query.employeeId,
@@ -437,9 +437,11 @@ describe("ToolExecutorImpl", () => {
       arguments: { service: "Consultation", employeeId: "employee-1", startAt: "2026-08-10T15:00:00.000Z" },
     });
 
-    expect(createAppointment).toHaveBeenCalledWith(expect.objectContaining({
-      startAt: "2026-08-10T21:00:00.000Z",
-    }));
+    expect(createAppointment).not.toHaveBeenCalled();
+    await executor.execute(context, { toolCallId: "correct-time", name: "create_appointment", arguments: {
+      service: "Consultation", employeeId: "employee-1", startAt: "2026-08-10T21:00:00.000Z",
+    } });
+    expect(createAppointment).toHaveBeenCalledWith(expect.objectContaining({ startAt: "2026-08-10T21:00:00.000Z" }));
   });
 
   it("does not book a rebuilt UTC time that is not one of the available slots", async () => {
@@ -611,4 +613,60 @@ describe("ToolExecutorImpl", () => {
     expect(result).toEqual({ toolCallId: "tool-1", ok: true, data: { transferred: true } });
     expect(transferToConfiguredDestination).toHaveBeenCalledWith({ tenantId: "tenant-a", locationId: "default", callId: "call-1" });
   });
+});
+
+
+describe("exact requested time", () => {
+  it.each([
+    ["America/Denver", "2026-08-10T09:00", "2026-08-10T15:00:00.000Z"],
+    ["America/Chicago", "2026-08-10T09:00", "2026-08-10T14:00:00.000Z"],
+    ["America/Chicago", "2026-12-14T09:00", "2026-12-14T15:00:00.000Z"],
+    ["America/Denver", "2026-12-14T09:00", "2026-12-14T16:00:00.000Z"],
+  ])("resolves 9 AM in %s without AI offset arithmetic", async (timezone, local, utc) => {
+    const { appointments, findAvailableSlots, createAppointment } = fixture();
+    const validateSlot = vi.fn(async (query: { startAt: string }) => success({ employeeId: "employee-1", startAt: query.startAt,
+      endAt: new Date(Date.parse(query.startAt) + 1800000).toISOString(), validatedAt: "2026-01-01T00:00:00Z" }));
+    const executor = new ToolExecutorImpl({ findAvailableSlots, validateSlot } as unknown as SchedulingService, appointments,
+      { transferToConfiguredDestination: vi.fn() }, new BusinessDirectoryService(new InMemoryBusinessRepository([{ ...business, timezone }])));
+    const result = await executor.execute(context, { name: "check_availability", toolCallId: "check", arguments: {
+      dateExpression: local.slice(0,10), requestedLocalDateTime: local, employeeId: "employee-1",
+    } });
+    expect(result).toMatchObject({ ok: true, data: { requestedStartAt: utc, requestedTimeAvailable: true, requestedSlot: { startAt: utc } } });
+    await executor.execute(context, { name: "create_appointment", toolCallId: "book", arguments: { employeeId: "employee-1", startAt: utc } });
+    expect(createAppointment).toHaveBeenCalledWith(expect.objectContaining({ startAt: utc }));
+  });
+  it("uses the caller's explicit timezone while retaining the business timezone for display", async () => {
+    const { appointments, findAvailableSlots } = fixture();
+    const validateSlot = vi.fn(async (q: { startAt: string }) => success({ employeeId: "employee-1", startAt: q.startAt, endAt: "2026-08-10T14:30:00Z", validatedAt: "2026-08-01T00:00:00Z" }));
+    const executor = new ToolExecutorImpl({ findAvailableSlots, validateSlot } as unknown as SchedulingService, appointments,
+      { transferToConfiguredDestination: vi.fn() }, new BusinessDirectoryService(new InMemoryBusinessRepository([business])));
+    expect(await executor.execute(context, { name: "check_availability", toolCallId: "explicit", arguments: {
+      dateExpression: "2026-08-10", requestedLocalDateTime: "2026-08-10T09:00", requestedTimezone: "America/Chicago", employeeId: "employee-1",
+    } })).toMatchObject({ ok: true, data: { requestedStartAt: "2026-08-10T14:00:00.000Z", requestedTimezone: "America/Chicago", requestedSlot: { timezone: "America/Denver" } } });
+  });
+  it.each(["2026-03-08T02:30", "2026-11-01T01:30"])("asks for clarification for DST time %s", async local => {
+    const { executor, findAvailableSlots } = fixture();
+    expect(await executor.execute(context, { name: "check_availability", toolCallId: "dst", arguments: {
+      dateExpression: local.slice(0,10), requestedLocalDateTime: local,
+    } })).toMatchObject({ ok: false, error: { code: "TIME_CLARIFICATION_REQUIRED" } });
+    expect(findAvailableSlots).not.toHaveBeenCalled();
+  });
+  it("rejects an AI-calculated offset in a local request", async () => {
+    const { executor, findAvailableSlots } = fixture();
+    expect(await executor.execute(context, { name: "check_availability", toolCallId: "bad-offset", arguments: {
+      dateExpression: "2026-08-10", requestedLocalDateTime: "2026-08-10T09:00-04:00",
+    } })).toMatchObject({ ok: false, error: { code: "INVALID_TOOL_ARGUMENTS" } });
+    expect(findAvailableSlots).not.toHaveBeenCalled();
+  });
+});
+
+
+it.each([["first", "2026-11-01T07:30:00.000Z"], ["second", "2026-11-01T08:30:00.000Z"]])("honors an explicit %s occurrence of a repeated hour", async (occurrence, utc) => {
+  const { appointments, findAvailableSlots } = fixture();
+  const validateSlot = vi.fn(async (q: { startAt: string }) => success({ employeeId: "employee-1", startAt: q.startAt, endAt: new Date(Date.parse(q.startAt)+1800000).toISOString(), validatedAt: "2026-10-01T00:00:00Z" }));
+  const executor = new ToolExecutorImpl({ findAvailableSlots, validateSlot } as unknown as SchedulingService, appointments,
+    { transferToConfiguredDestination: vi.fn() }, new BusinessDirectoryService(new InMemoryBusinessRepository([business])));
+  expect(await executor.execute(context, { name: "check_availability", toolCallId: "fold", arguments: {
+    dateExpression: "2026-11-01", requestedLocalDateTime: "2026-11-01T01:30", requestedOccurrence: occurrence, employeeId: "employee-1",
+  } })).toMatchObject({ ok: true, data: { requestedStartAt: utc } });
 });

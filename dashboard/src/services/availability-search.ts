@@ -1,6 +1,6 @@
 import { computed, reactive, watch } from "vue";
 import { api, ApiError, type AvailabilityLocation, type Slot } from "./api.js";
-import { localParts } from "../../../src/modules/scheduling/domain/time.js";
+import { localParts, localTimeCandidates, normalizeDateTimeForTimezone } from "../../../src/modules/scheduling/domain/time.js";
 
 type AvailabilityClient = Pick<typeof api, "appointmentLocations" | "availability" | "createAppointment">;
 export interface AvailabilityPreferences { locationId?: string; serviceId?: string; employeeId?: string; day?: string }
@@ -22,27 +22,15 @@ function nextDay(day: string): string {
 function localInstant(day: string, time: string, timezone: string): string {
   parseDay(day);
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error("Choose valid start and end times.");
-  const target = Date.parse(`${day}T${time}:00Z`);
-  let instant = target;
-  const wallTime = (value: number) => {
-    const local = localParts(new Date(value), timezone);
-    return Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute);
-  };
-  // Resolve wall time without consulting the browser's zone, including offset changes that day.
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const rendered = wallTime(instant);
-    if (rendered === target) {
-      for (const nearby of [instant - 86_400_000, instant + 86_400_000]) {
-        const candidate = target - (wallTime(nearby) - nearby);
-        if (candidate !== instant && wallTime(candidate) === target) {
-          throw new Error("That local time occurs twice because the clocks change. Search the whole day and choose a slot by its displayed time zone.");
-        }
-      }
-      return new Date(instant).toISOString();
-    }
-    instant += target - rendered;
+  const instant = normalizeDateTimeForTimezone(`${day}T${time}`, timezone);
+  if (!instant) {
+    const [year, month, date] = day.split("-").map(Number);
+    const [hour, minute] = time.split(":").map(Number);
+    const candidates = localTimeCandidates({ year: year!, month: month!, day: date!, hour: hour!, minute: minute! }, timezone);
+    throw new Error(candidates.length > 1 ? "That local time occurs twice because the clocks change. Search the whole day and choose a slot by its displayed time zone."
+      : "That local time does not exist because the clocks change. Choose another time.");
   }
-  throw new Error("That local time does not exist because the clocks change. Choose another time.");
+  return instant.toISOString();
 }
 
 export function availabilityRange(day: string, startTime: string, endTime: string, timezone: string) {

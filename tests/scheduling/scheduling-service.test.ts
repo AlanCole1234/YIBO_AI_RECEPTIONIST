@@ -293,3 +293,28 @@ describe("Checkpoint A availability suggestions", () => {
     expect(() => createService(noAppointments, noCalendarConflicts, workingHours, configured(true, 1, 0))).toThrow();
   });
 });
+
+
+describe("availability timezone regression", () => {
+  it.each([
+    ["America/Denver", "2026-08-10", "15:00"], ["America/Chicago", "2026-08-10", "14:00"],
+    ["America/Denver", "2026-12-14", "16:00"], ["America/Chicago", "2026-12-14", "15:00"],
+    ["Asia/Kolkata", "2026-08-10", "03:30"],
+  ])("offers exactly 9 AM in %s on %s", async (timezone, day, utc) => {
+    const result = await createService(noAppointments, noCalendarConflicts, { getWorkingHours: async () => [] }, { ...business, timezone }).findAvailableSlots({
+      tenantId: business.tenantId, locationId: "default", serviceId: "cleaning", employeeId: "dr-lee",
+      rangeStart: `${day}T00:00:00Z`, rangeEnd: `${day}T23:59:59Z`,
+    });
+    expect(result.ok && result.value[0]?.startAt).toBe(`${day}T${utc}:00.000Z`);
+  });
+});
+
+
+it("offers both distinct occurrences of the fall-back hour", async () => {
+  const service = new SchedulingServiceImpl(new BusinessDirectoryService(new InMemoryBusinessRepository([{ ...business,
+    openingHours: [{ dayOfWeek: 0, startTime: "00:00", endTime: "04:00" }] }])),
+    { getWorkingHours: async () => [] }, noAppointments, noCalendarConflicts, { now: () => new Date("2026-10-01T00:00:00Z") });
+  const result = await service.findAvailableSlots({ tenantId: business.tenantId, locationId: "default", serviceId: "cleaning", employeeId: "dr-lee",
+    rangeStart: "2026-11-01T07:30:00Z", rangeEnd: "2026-11-01T09:00:00Z" });
+  expect(result.ok && result.value.map(slot => slot.startAt)).toEqual(expect.arrayContaining(["2026-11-01T07:30:00.000Z", "2026-11-01T08:30:00.000Z"]));
+});

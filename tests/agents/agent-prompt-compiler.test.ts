@@ -45,8 +45,8 @@ describe("AgentPromptCompiler", () => {
     expect(prompt).toContain("Retry only after a new caller turn, with identical action arguments and that token");
     expect(prompt).toContain("Never claim a mutation succeeded until its tool returns success");
     expect(prompt).toContain('Location timezone: "America/Mexico_City"');
-    expect(prompt).toContain("Tool timestamps ending in Z are UTC: convert them before speaking");
-    expect(prompt).toContain("copying their original values unchanged into later tool calls");
+    expect(prompt).toContain("Tool timestamps ending in Z are UTC: do not calculate offsets yourself");
+    expect(prompt).toContain("copy their original values unchanged into later tool calls");
     expect(prompt).toContain("automated AI assistant");
     expect(prompt).toContain("Calls are not recorded");
     expect(prompt).toContain("Do not give medical, legal, financial, or emergency advice");

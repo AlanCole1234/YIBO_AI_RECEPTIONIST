@@ -1,3 +1,4 @@
+import { DEFAULT_BUSINESS_TIMEZONE } from "../modules/scheduling/domain/time.js";
 import type {
   BusinessConfigurationV2,
   OpeningHoursRule,
@@ -44,7 +45,7 @@ const developmentBusiness = (input: {
   tenantId: string;
   businessId: string;
   name: string;
-  timezone: string;
+  timezone?: string;
   locale: "es-MX" | "en-US";
   calledNumber: string;
 }): BusinessConfigurationV2 => {
@@ -67,7 +68,7 @@ const developmentBusiness = (input: {
         city: "Pending configuration",
         countryCode: input.region,
       },
-      timezone: input.timezone,
+      timezone: input.timezone ?? DEFAULT_BUSINESS_TIMEZONE,
       locale: input.locale,
       calledNumbers: [input.calledNumber],
       openingHours: structuredClone(DEVELOPMENT_OPENING_HOURS),
@@ -112,7 +113,6 @@ export const DEVELOPMENT_US_BUSINESS = developmentBusiness({
   tenantId: "tenant-yibo-demo-us",
   businessId: "business-yibo-demo-us",
   name: "YIBO US Demo Clinic",
-  timezone: "America/Chicago",
   locale: "en-US",
   calledNumber: "+15125550100",
 });

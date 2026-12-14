@@ -104,5 +104,5 @@ function earliestSlot(result: { earliestSlot: { employeeId: string; startAt: str
 }
 
 function localTime(instant: string): string {
-  return dateTimeInTimezone(new Date(instant), "America/Chicago").dateTime.slice(11, 16);
+  return dateTimeInTimezone(new Date(instant), "America/Denver").dateTime.slice(11, 16);
 }

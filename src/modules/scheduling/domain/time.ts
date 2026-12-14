@@ -56,19 +56,41 @@ export const toUtc = (local: LocalDateTimeParts, timezone: string): Date => {
  * computer's timezone. A datetime without an offset is clinic-local; a datetime
  * with Z or an explicit offset already identifies an instant.
  */
-export const normalizeDateTimeForTimezone = (value: string, timezone: string): Date | null => {
-  const local = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?$/);
-  if (local) {
-    const year = Number(local[1]);
-    const month = Number(local[2]);
-    const day = Number(local[3]);
-    const hour = Number(local[4]);
-    const minute = Number(local[5]);
-    const candidate = toUtc({ year, month, day, hour, minute }, timezone);
-    return Number.isNaN(candidate.valueOf()) ? null : candidate;
+export const DEFAULT_BUSINESS_TIMEZONE = "America/Denver";
+
+/** All matching instants: zero for a DST gap, two for a repeated hour. */
+export function localTimeCandidates(local: LocalDateTimeParts, timezone: string): Date[] {
+  const wall = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute);
+  const candidates = new Set<number>();
+  for (const hours of [-36, -12, 0, 12, 36]) {
+    const probe = wall + hours * 3_600_000;
+    const rendered = localParts(new Date(probe), timezone);
+    const offset = Date.UTC(rendered.year, rendered.month - 1, rendered.day, rendered.hour, rendered.minute) - probe;
+    const instant = wall - offset;
+    const check = localParts(new Date(instant), timezone);
+    if (Object.keys(local).every(key => local[key as keyof LocalDateTimeParts] === check[key as keyof LocalDateTimeParts])) candidates.add(instant);
   }
-  const instant = new Date(value);
-  return Number.isNaN(instant.valueOf()) ? null : instant;
+  return [...candidates].sort((a, b) => a - b).map(value => new Date(value));
+}
+
+export const normalizeDateTimeForTimezone = (value: string, timezone: string): Date | null => {
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:\d{2})?$/);
+  if (!match) return null;
+  const [, y, mo, d, h, mi, sec, fraction, offset] = match;
+  const local = { year: Number(y), month: Number(mo), day: Number(d), hour: Number(h), minute: Number(mi) };
+  const date = new Date(Date.UTC(local.year, local.month - 1, local.day));
+  if (date.getUTCFullYear() !== local.year || date.getUTCMonth() + 1 !== local.month || date.getUTCDate() !== local.day
+    || local.hour > 23 || local.minute > 59 || Number(sec ?? 0) > 59) return null;
+  if (offset) {
+    const instant = new Date(value);
+    return Number.isFinite(instant.valueOf()) ? instant : null;
+  }
+  try {
+    const candidates = localTimeCandidates(local, timezone);
+    // Never guess which occurrence a caller means during the fall-back hour.
+    if (candidates.length !== 1) return null;
+    return new Date(candidates[0]!.valueOf() + Number(sec ?? 0) * 1000 + Number((fraction ?? "").padEnd(3, "0")));
+  } catch { return null; }
 };
 
 /** Formats an instant as an offset-aware clinic-local datetime for Google Calendar. */

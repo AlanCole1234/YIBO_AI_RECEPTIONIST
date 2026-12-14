@@ -8,6 +8,7 @@ import {
   type BusinessProfile,
   type VersionedBusinessProfile,
 } from "../../src/modules/business/index.js";
+import { normalizeDateTimeForTimezone } from "../../src/modules/scheduling/domain/time.js";
 import type { SchedulingService } from "../../src/modules/scheduling/index.js";
 import {
   AppointmentServiceImpl,
@@ -801,5 +802,25 @@ describe("AppointmentServiceImpl", () => {
       guard.execute("tenant-a", "default", "employee-2", operation),
     ]);
     expect(maximum).toBe(1);
+  });
+});
+
+
+describe("appointment timezone lifecycle", () => {
+  it.each([
+    ["America/Denver", "2026-08-10", "15:00"], ["America/Chicago", "2026-08-10", "14:00"],
+    ["America/Denver", "2026-12-14", "16:00"], ["America/Chicago", "2026-12-14", "15:00"],
+    ["America/Phoenix", "2026-08-10", "16:00"], ["Asia/Kolkata", "2026-08-10", "03:30"],
+  ])("preserves UTC through booking, rescheduling and cancellation in %s on %s", async (timezone, day, utcTime) => {
+    const { service, repository } = fixture({ business: { ...business, timezone } });
+    const startAt = normalizeDateTimeForTimezone(`${day}T09:00`, timezone)!.toISOString();
+    expect(startAt).toBe(`${day}T${utcTime}:00.000Z`);
+    const booked = await service.createAppointment({ ...command, startAt });
+    expect(booked).toMatchObject({ ok: true, value: { startAt, status: "CONFIRMED" } });
+    const movedAt = normalizeDateTimeForTimezone(`${day}T10:00`, timezone)!.toISOString();
+    const moved = await service.rescheduleAppointment({ tenantId: "tenant-a", locationId: "default", appointmentId: "appointment-1", startAt: movedAt, idempotencyKey: "move-zone" });
+    expect(moved).toMatchObject({ ok: true, value: { startAt: movedAt, status: "CONFIRMED" } });
+    const cancelled = await service.cancelAppointment({ tenantId: "tenant-a", locationId: "default", appointmentId: "appointment-1", idempotencyKey: "cancel-zone" });
+    expect(cancelled).toMatchObject({ ok: true, value: { startAt: movedAt, status: "CANCELLED" } });
   });
 });

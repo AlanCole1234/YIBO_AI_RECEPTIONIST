@@ -201,3 +201,36 @@ describe("GoogleCalendarAdapter", () => {
       .resolves.toEqual({ ok: false, error: { code: "PROVIDER_UNAVAILABLE", retryable: true } });
   });
 });
+
+
+describe("Google Calendar timezone round trips", () => {
+  it.each([
+    ["America/Denver", "2026-08-10", "15:00", "-06:00"], ["America/Chicago", "2026-08-10", "14:00", "-05:00"],
+    ["America/Denver", "2026-12-14", "16:00", "-07:00"], ["America/Chicago", "2026-12-14", "15:00", "-06:00"],
+    ["Asia/Kolkata", "2026-08-10", "03:30", "+05:30"],
+  ])("keeps 9 AM exact for availability, create, reschedule and cancellation in %s on %s", async (zone, day, utc, offset) => {
+    let event: Record<string, unknown> = {};
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      if (String(url).endsWith("freeBusy")) return new Response(JSON.stringify({ calendars: { calendar: { busy: [] } } }));
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      if (init?.method === "POST") { event = { ...body, id: "event-zone", etag: "v1" }; return new Response(JSON.stringify(event)); }
+      if (init?.method === "PATCH") { event = { ...event, ...body, etag: "v2" }; return new Response(JSON.stringify(event)); }
+      return new Response(JSON.stringify(String(url).includes("privateExtendedProperty") ? { items: [] } : event));
+    });
+    const oauth = { status: async () => ({ configured: true, connected: true }), accessToken: async () => "synthetic-test-token" } as unknown as GoogleOAuthService;
+    const adapter = new GoogleCalendarAdapter(calendarResolver("calendar", zone), oauth, fetcher);
+    const startAt = `${day}T${utc}:00.000Z`;
+    const endAt = new Date(Date.parse(startAt) + 1800000).toISOString();
+    const identity = { tenantId: "tenant-zone", locationId: "default", employeeId: "employee-zone", appointmentId: "appointment-zone" };
+    expect((await adapter.getBusyIntervals({ ...identity, rangeStart: startAt, rangeEnd: endAt })).ok).toBe(true);
+    expect((await adapter.createEvent({ ...identity, title: "Consultation", serviceName: "Consultation", startAt, endAt, idempotencyKey: "create-zone" })).ok).toBe(true);
+    expect(event.start).toEqual({ dateTime: `${day}T09:00:00${offset}`, timeZone: zone });
+    expect(new Date((event.start as { dateTime: string }).dateTime).toISOString()).toBe(startAt);
+    const movedAt = new Date(Date.parse(startAt) + 3600000).toISOString();
+    expect((await adapter.rescheduleEvent({ ...identity, externalEventId: "event-zone", expectedEtag: "v1", startAt: movedAt, endAt: new Date(Date.parse(endAt) + 3600000).toISOString() })).ok).toBe(true);
+    expect(event.start).toEqual({ dateTime: `${day}T10:00:00${offset}`, timeZone: zone });
+    expect((await adapter.cancelEvent({ ...identity, externalEventId: "event-zone", expectedEtag: "v2" })).ok).toBe(true);
+    expect(fetcher.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+  });
+});

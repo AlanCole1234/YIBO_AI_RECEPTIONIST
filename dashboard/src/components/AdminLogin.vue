@@ -16,9 +16,9 @@ function submit(): void {
   <main class="auth-shell">
     <section class="auth-card" aria-labelledby="login-title">
       <div class="brand auth-brand"><span class="brand-mark">Y</span><div><strong>YIBO</strong><small>Operations workspace</small></div></div>
-      <p class="eyebrow">Protected administration</p>
+      <p class="eyebrow">Your business workspace</p>
       <h1 id="login-title">Welcome back</h1>
-      <p>Sign in with the administrator account assigned to this business.</p>
+      <p>Sign in to manage your appointments and receptionist.</p>
       <p v-if="error" class="alert" role="alert">
         {{ error === 'SESSION_EXPIRED' ? 'Your session expired. Sign in again.' : error === 'INVALID_CREDENTIALS' ? 'Email or password is incorrect.' : 'Authentication is unavailable right now.' }}
       </p>
@@ -27,7 +27,7 @@ function submit(): void {
         <label>Password<input v-model="password" type="password" autocomplete="current-password" minlength="12" required /></label>
         <button class="primary" :disabled="busy">{{ busy ? 'Signing in…' : 'Sign in' }}</button>
       </form>
-      <small class="auth-note">The session credential remains in a secure HttpOnly cookie and is never exposed to this page.</small>
+      <small class="auth-note">Your business information stays protected.</small>
     </section>
   </main>
 </template>

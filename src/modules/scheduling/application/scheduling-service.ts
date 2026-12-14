@@ -9,7 +9,7 @@ import {
   minuteOfDay,
   normalizeDateTimeForTimezone,
   rulesForDay,
-  toUtc,
+  localTimeCandidates,
   type LocalDateTimeParts,
 } from "../domain/time.js";
 import type {
@@ -202,14 +202,14 @@ export class SchedulingServiceImpl implements SchedulingService {
           const startMinute = Math.max(minuteOfDay(businessRule.startTime), minuteOfDay(employeeRule.startTime));
           const endMinute = Math.min(minuteOfDay(businessRule.endTime), minuteOfDay(employeeRule.endTime));
           for (let minute = startMinute; minute + input.service.durationMinutes + input.service.bufferMinutes <= endMinute; minute += input.slotIncrementMinutes) {
-            const start = toUtc({ ...day, hour: Math.floor(minute / 60), minute: minute % 60 }, input.timezone);
-            if (!Number.isFinite(start.valueOf())) continue; // No slot exists in a DST gap.
-            const end = new Date(start.valueOf() + (input.service.durationMinutes + input.service.bufferMinutes) * 60_000);
-            if (start < input.rangeStart || end > input.rangeEnd
-              || intersects(start, end, closureIntervals(input.closures, input.timezone))
-              || overlapCount(start, end, locationIntervals) >= input.concurrentCapacity
-              || intersects(start, end, conflict.value)) continue;
-            result.push({ employeeId: input.employee.id, startAt: start.toISOString(), endAt: end.toISOString() });
+            for (const start of localTimeCandidates({ ...day, hour: Math.floor(minute / 60), minute: minute % 60 }, input.timezone)) {
+              const end = new Date(start.valueOf() + (input.service.durationMinutes + input.service.bufferMinutes) * 60_000);
+              if (start < input.rangeStart || end > input.rangeEnd
+                || intersects(start, end, closureIntervals(input.closures, input.timezone))
+                || overlapCount(start, end, locationIntervals) >= input.concurrentCapacity
+                || intersects(start, end, conflict.value)) continue;
+              result.push({ employeeId: input.employee.id, startAt: start.toISOString(), endAt: end.toISOString() });
+            }
           }
         }
       }

@@ -59,3 +59,21 @@ describe("clinic timezone datetime normalization", () => {
     expect(dateTimeInTimezone(instant!, "America/Chicago").dateTime).toBe(localWithOffset);
   });
 });
+
+
+describe("strict timezone boundaries", () => {
+  it.each(["America/Chicago", "America/Denver"])("requires disambiguation for the repeated hour in %s", zone => {
+    expect(normalizeDateTimeForTimezone("2026-11-01T01:30", zone)).toBeNull();
+    expect(normalizeDateTimeForTimezone("2026-03-08T02:30", zone)).toBeNull();
+  });
+  it.each(["2026-02-30T09:00", "2026-08-10T24:00", "2026-08-10T09:61", "August 10, 2026 09:00", "2026-02-30T09:00Z"])("rejects invalid or host-dependent input %s", input => {
+    expect(normalizeDateTimeForTimezone(input, "America/Denver")).toBeNull();
+  });
+  it("preserves seconds and milliseconds", () => {
+    expect(normalizeDateTimeForTimezone("2026-08-10T09:00:12.123", "America/Denver")?.toISOString()).toBe("2026-08-10T15:00:12.123Z");
+  });
+  it("accepts explicitly disambiguated instants", () => {
+    expect(normalizeDateTimeForTimezone("2026-11-01T01:30:00-06:00", "America/Denver")?.toISOString()).toBe("2026-11-01T07:30:00.000Z");
+    expect(normalizeDateTimeForTimezone("2026-11-01T01:30:00-07:00", "America/Denver")?.toISOString()).toBe("2026-11-01T08:30:00.000Z");
+  });
+});

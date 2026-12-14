@@ -4,9 +4,10 @@ import { appointmentErrorMessage } from "../services/appointment-editor";
 import { api, ApiError, type Appointment, type AppointmentEvent, type AppointmentLocation, type Customer,
   type NotificationDelivery, type Slot } from "../services/api";
 
+import { availabilityRange } from "../services/availability-search";
 const props = defineProps<{ readOnly?: boolean }>();
 type ViewMode = "day" | "week" | "month" | "agenda";
-const view = ref<ViewMode>("day"); const date = ref(new Date().toISOString().slice(0, 10));
+const view = ref<ViewMode>("day"); const date = ref(localDate(new Date().toISOString(), "America/Denver"));
 const locations = ref<AppointmentLocation[]>([]); const locationId = ref("");
 const serviceId = ref(""); const employeeId = ref(""); const status = ref("");
 const appointments = ref<Appointment[]>([]); const slots = ref<Slot[]>([]); const busy = ref(false); const error = ref("");
@@ -40,6 +41,7 @@ async function load() {
   try {
     if (!locations.value.length) {
       locations.value = (await api.appointmentLocations()).locations.filter(({ active }) => active);
+      date.value = localDate(new Date().toISOString(), locations.value[0]?.timezone ?? "America/Denver");
       locationId.value ||= locations.value[0]?.id ?? ""; serviceId.value ||= locations.value[0]?.services[0]?.id ?? "";
     }
     if (!locationId.value) return;
@@ -116,7 +118,7 @@ async function reschedule(slot: Slot) {
     rescheduling.value = false; await load();
   });
 }
-const time = (value: string) => new Intl.DateTimeFormat("en", { timeZone: location.value?.timezone ?? "UTC", hour: "numeric", minute: "2-digit" }).format(new Date(value));
+const time = (value: string) => new Intl.DateTimeFormat("en", { timeZone: location.value?.timezone ?? "UTC", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(value));
 onMounted(load);
 
 function localDate(value: string, timezone: string) { return new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value)); }
@@ -128,16 +130,13 @@ function dateRange(day: string, mode: Exclude<ViewMode, "agenda">, timezone: str
   return { rangeStart: zonedStart(start.toISOString().slice(0, 10), timezone), rangeEnd: zonedStart(end.toISOString().slice(0, 10), timezone) };
 }
 function zonedStart(day: string, timezone: string) {
-  const [year, month, date] = day.split("-").map(Number); const wall = Date.UTC(year, month - 1, date); let instant = wall;
-  for (let i = 0; i < 3; i++) { const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(instant));
-    const n = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)?.value); instant = wall - (Date.UTC(n("year"), n("month") - 1, n("day"), n("hour"), n("minute")) - instant); }
-  return new Date(instant).toISOString();
+  return availabilityRange(day, "", "", timezone).rangeStart;
 }
 </script>
 
 <template>
   <section class="office-workspace">
-    <header class="office-heading"><div><p class="eyebrow">Office workspace</p><h1>Schedule & availability</h1><p>Appointments and open slots use the same rules and calendars as the phone agent.</p></div><button :disabled="busy || mutationBusy" @click="load">Refresh</button></header>
+    <header class="office-heading"><div><p class="eyebrow">Office workspace</p><h1>Schedule & availability</h1><p>All times are shown in {{ location?.timezone ?? 'America/Denver' }}.</p></div><button :disabled="busy || mutationBusy" @click="load">Refresh</button></header>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="mutationBusy" role="status">Saving appointment…</p>
     <div class="office-controls">
@@ -160,7 +159,7 @@ function zonedStart(day: string, timezone: string) {
       <aside class="office-panel">
           <template v-if="selected"><h2>{{ selected.serviceNameSnapshot }}</h2><p>{{ time(selected.startAt) }} · {{ selected.outcomeStatus ?? selected.status }}</p><p>Customer: {{ customer?.name || customer?.phone || selected.customerId }}</p>
           <div v-if="!readOnly && selected.status==='CONFIRMED'" class="actions"><button v-if="location?.reschedulingAllowed !== false" :disabled="busy || mutationBusy" @click="rescheduling=!rescheduling">Reschedule</button><button v-if="location?.cancellationAllowed !== false" :disabled="busy || mutationBusy" @click="cancel">Cancel</button><button :disabled="busy || mutationBusy" @click="mark('COMPLETED')">Complete</button><button :disabled="busy || mutationBusy" @click="mark('NO_SHOW')">No-show</button></div>
-          <h3>History</h3><ol><li v-for="event in events" :key="event.id">{{ event.type }} · {{ new Date(event.occurredAt).toLocaleString() }}</li></ol>
+          <h3>History</h3><ol><li v-for="event in events" :key="event.id">{{ event.type }} · {{ new Intl.DateTimeFormat("en-US", { timeZone: location?.timezone ?? "America/Denver", dateStyle: "medium", timeStyle: "short" }).format(new Date(event.occurredAt)) }}</li></ol>
           <h3>Notifications</h3><ul><li v-for="item in notifications" :key="item.id">{{ item.kind }} · {{ item.status }} · {{ item.destinationMasked }}</li><li v-if="!notifications.length">No notifications recorded.</li></ul>
           <button :disabled="mutationBusy" @click="selected=undefined">Close details</button></template>
         <template v-else><h2>Quick booking</h2><form @submit.prevent="search"><label>Find customer<input v-model="query" placeholder="Name, phone or email"></label><button>Search</button></form>
