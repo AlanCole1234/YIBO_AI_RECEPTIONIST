@@ -10,6 +10,7 @@ export async function registerReadinessRoutes(server: FastifyInstance, app: Yibo
       ? await app.googleOAuth.status(app.tenantId)
       : { configured: false, connected: false };
     const providers = { ...app.providerReadiness,
+      telephony: app.telephony.isConnected?.() ?? app.providerReadiness.telephony,
       calendar: app.googleOAuth ? googleStatus.connected : app.providerReadiness.calendar };
     const locations = await Promise.all(stored.value.configuration.locations.map(async (location) => {
       const issues: string[] = [];
@@ -17,14 +18,13 @@ export async function registerReadinessRoutes(server: FastifyInstance, app: Yibo
       if (!location.calledNumbers.length) issues.push("No phone number mapping");
       if (!location.services.some(({ active }) => active)) issues.push("No active services");
       if (!location.professionals.some(({ active }) => active)) issues.push("No active professionals");
-      const hasCalendarRoute = Boolean(location.defaultCalendarId || location.professionals.some(({ calendarId }) => calendarId));
-      if (!hasCalendarRoute) issues.push("No calendar route");
-      else if (app.googleOAuth && !googleStatus.connected) issues.push("Google Calendar connection must be renewed");
-      else if (app.googleOAuth) {
-        const effectiveCalendarIds = [...new Set(location.professionals
-          .filter(({ active }) => active)
-          .map(({ calendarId }) => calendarId ?? location.defaultCalendarId)
-          .filter((calendarId): calendarId is string => Boolean(calendarId)))];
+      const effectiveRoutes = location.professionals.filter(({ active }) => active)
+        .map(({ calendarId }) => calendarId?.trim() || location.defaultCalendarId?.trim());
+      const effectiveCalendarIds = [...new Set(effectiveRoutes.filter((id): id is string => Boolean(id)))];
+      if (!effectiveCalendarIds.length) issues.push("No calendar route");
+      else if (effectiveRoutes.some((id) => !id)) issues.push("One or more active professionals have no calendar route");
+      if (app.googleOAuth && !googleStatus.connected) issues.push("Google Calendar connection must be renewed");
+      else if (app.googleOAuth && effectiveCalendarIds.length) {
         const access = await Promise.all(effectiveCalendarIds
           .map((calendarId) => app.googleOAuth!.verifyCalendarAccess(app.tenantId, calendarId)));
         if (access.includes("api_not_enabled")) issues.push("Google Calendar API is disabled in the OAuth project");
@@ -36,7 +36,9 @@ export async function registerReadinessRoutes(server: FastifyInstance, app: Yibo
     const blockers = Object.entries(providers).filter(([, ready]) => !ready)
       .map(([provider]) => provider === "calendar" && googleStatus.configured
         ? "Google Calendar connection must be renewed"
-        : `${provider} provider is not configured`);
+        : provider === "telephony" && app.providerReadiness.telephony
+          ? "Telephony connection is unavailable"
+          : `${provider} provider is not configured`);
     return { ready: blockers.length === 0 && locations.every(({ ready }) => ready), blockers, locations,
       providers };
   });

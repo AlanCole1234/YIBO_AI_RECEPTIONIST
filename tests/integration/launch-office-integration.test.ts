@@ -128,6 +128,35 @@ describe("launch branch office and Product UX integration", () => {
     }
   });
 
+  it("reflects a dropped and restored phone transport without restarting the API", async () => {
+    const { app, request } = await fixture("owner");
+    app.providerReadiness.telephony = true;
+    const connected = vi.fn(() => false);
+    app.telephony.isConnected = connected;
+    expect((await request("/api/admin/readiness")).json()).toMatchObject({ providers: { telephony: false },
+      blockers: expect.arrayContaining(["Telephony connection is unavailable"]) });
+    connected.mockReturnValue(true);
+    expect((await request("/api/admin/readiness")).json()).toMatchObject({ providers: { telephony: true } });
+  });
+
+  it("blocks readiness when an active professional has no effective calendar route", async () => {
+    const { app, request } = await fixture("owner");
+    const current = await app.business.getBusinessConfiguration(app.tenantId);
+    if (!current.ok) throw new Error("business");
+    const location = current.value.configuration.locations[0]!;
+    delete location.defaultCalendarId;
+    location.professionals.forEach((professional, index) => {
+      professional.active = true;
+      if (index === 0) professional.calendarId = "synthetic-calendar";
+      else delete professional.calendarId;
+    });
+    expect(location.professionals.length).toBeGreaterThan(1);
+    expect((await app.business.updateBusinessConfiguration(app.tenantId, current.value.configuration, current.value.version)).ok).toBe(true);
+    const result = (await request("/api/admin/readiness")).json();
+    expect(result.locations[0]).toMatchObject({ ready: false,
+      issues: expect.arrayContaining(["One or more active professionals have no calendar route"]) });
+  });
+
   it("keeps customer, schedule, timeline and notification queries tenant/location scoped", async () => {
     const { app, request, book, customers, repository, notifications } = await fixture();
     const appointment = await book();

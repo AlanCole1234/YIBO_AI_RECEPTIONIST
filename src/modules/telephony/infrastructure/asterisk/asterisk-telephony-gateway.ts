@@ -39,6 +39,8 @@ export class AsteriskTelephonyGateway implements TelephonyGateway {
     this.handlers.push(handler);
   }
 
+  isConnected(): boolean { return this.client.isConnected?.() ?? false; }
+
   async answer(callId: CallId) {
     return this.withChannel(callId, async channelId => {
       // CallOrchestrator resolves trusted DID/location before answering.

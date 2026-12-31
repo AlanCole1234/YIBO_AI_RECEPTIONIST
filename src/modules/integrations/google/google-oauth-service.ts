@@ -44,16 +44,20 @@ export class GoogleOAuthService {
     const pending = this.readState(state);
     if (!pending || !code || !this.isConfigured()) return null;
 
-    const response = await this.fetcher("https://oauth2.googleapis.com/token", {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        code, client_id: this.config.clientId!, client_secret: this.config.clientSecret!,
-        redirect_uri: this.config.redirectUri!, grant_type: "authorization_code",
-      }),
-    });
-    if (!response.ok) return null;
-    const payload = await response.json() as { access_token?: string; refresh_token?: string; expires_in?: number };
+    let payload: { access_token?: string; refresh_token?: string; expires_in?: number };
+    try {
+      const response = await this.fetcher("https://oauth2.googleapis.com/token", {
+        signal: AbortSignal.timeout(10_000), redirect: "error",
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code, client_id: this.config.clientId!, client_secret: this.config.clientSecret!,
+          redirect_uri: this.config.redirectUri!, grant_type: "authorization_code",
+        }),
+      });
+      if (!response.ok) return null;
+      payload = await response.json();
+    } catch { return null; }
     if (!payload.access_token || !payload.refresh_token) return null;
     await this.tokens.save(pending.tenantId, {
       accessToken: payload.access_token, refreshToken: payload.refresh_token,
@@ -72,20 +76,19 @@ export class GoogleOAuthService {
     if (new Date(current.expiresAt).valueOf() > Date.now() + 60_000) return current.accessToken;
     if (!current.refreshToken || !this.isConfigured()) return null;
 
-    let response: Response;
+    let payload: { access_token?: string; expires_in?: number };
     try {
-      response = await this.fetcher("https://oauth2.googleapis.com/token", {
+      const response = await this.fetcher("https://oauth2.googleapis.com/token", {
+        signal: AbortSignal.timeout(10_000), redirect: "error",
         method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
           client_id: this.config.clientId!, client_secret: this.config.clientSecret!,
           refresh_token: current.refreshToken, grant_type: "refresh_token",
         }),
       });
-    } catch {
-      return null;
-    }
-    if (!response.ok) return null;
-    const payload = await response.json() as { access_token?: string; expires_in?: number };
+      if (!response.ok) return null;
+      payload = await response.json();
+    } catch { return null; }
     if (!payload.access_token) return null;
     const refreshed: GoogleToken = {
       accessToken: payload.access_token, refreshToken: current.refreshToken,
@@ -104,7 +107,7 @@ export class GoogleOAuthService {
       // different scope. Return only the collection kind, never event details.
       const response = await this.fetcher(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events?maxResults=1&fields=kind`,
-        { headers: { authorization: `Bearer ${token}` } },
+        { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000), redirect: "error" },
       );
       if (response.ok) return "accessible";
       if (response.status === 403) {

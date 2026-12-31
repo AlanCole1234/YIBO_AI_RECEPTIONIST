@@ -16,6 +16,38 @@ const signedState = (returnTo: string, expiresAt = Date.now() + 60_000): string 
 };
 
 describe("GoogleOAuthService", () => {
+  it.each(["authorize", "refresh", "verify"] as const)("bounds stalled %s requests without overwriting the grant", async operation => {
+    const tokens = new MemoryTokenStore();
+    tokens.value = { accessToken: "synthetic-access", refreshToken: "synthetic-refresh",
+      expiresAt: operation === "refresh" ? "2020-01-01T00:00:00Z" : "2099-01-01T00:00:00Z" };
+    const original = tokens.value;
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      expect(init?.redirect).toBe("error");
+      return new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
+    });
+    try {
+      const service = new GoogleOAuthService(config, tokens, fetcher);
+      const pending = operation === "authorize" ? service.completeAuthorization("synthetic-code", signedState("http://localhost:5173"))
+        : operation === "refresh" ? service.accessToken("tenant-1") : service.verifyCalendarAccess("tenant-1", "synthetic-calendar");
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+      expect(timeout).toHaveBeenCalledWith(10_000);
+      controller.abort();
+      await expect(pending).resolves.toBe(operation === "verify" ? "unavailable" : null);
+      expect(tokens.value).toBe(original);
+    } finally { timeout.mockRestore(); }
+  });
+
+  it("preserves the grant when the refresh response body cannot be read", async () => {
+    const tokens = new MemoryTokenStore();
+    tokens.value = { accessToken: "synthetic-old", refreshToken: "synthetic-refresh", expiresAt: "2020-01-01T00:00:00Z" };
+    const original = tokens.value;
+    const service = new GoogleOAuthService(config, tokens, async () => new Response("invalid-json"));
+    await expect(service.accessToken("tenant-1")).resolves.toBeNull();
+    expect(tokens.value).toBe(original);
+  });
+
   it("accepts the configured HTTPS dashboard when reading and completing signed state", async () => {
     const dashboardOrigin = "https://dashboard.example.test";
     const service = new GoogleOAuthService({ ...config, dashboardOrigin }, new MemoryTokenStore(),

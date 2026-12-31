@@ -7,6 +7,30 @@ const calendarResolver = (calendarId: string, timezone: string): CalendarAssignm
 });
 
 describe("GoogleCalendarAdapter", () => {
+  it.each(["busy", "create", "reschedule", "cancel", "inspect"] as const)("bounds a stalled %s request without retrying a mutation", async operation => {
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      expect(init?.redirect).toBe("error");
+      return new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
+    });
+    try {
+      const oauth = { status: async () => ({ configured: true, connected: true }), accessToken: async () => "synthetic" } as unknown as GoogleOAuthService;
+      const adapter = new GoogleCalendarAdapter(calendarResolver("calendar", "America/Denver"), oauth, fetcher);
+      const command = { tenantId: "tenant-1", locationId: "default", employeeId: "employee-1", appointmentId: "synthetic-appointment",
+        externalEventId: "synthetic-event", expectedEtag: "synthetic-etag", startAt: "2026-08-24T15:00:00Z", endAt: "2026-08-24T16:00:00Z",
+        title: "[YIBO TEST]", serviceName: "Consultation", idempotencyKey: "synthetic-operation" };
+      const pending = operation === "busy" ? adapter.getBusyIntervals({ ...command, rangeStart: command.startAt, rangeEnd: command.endAt })
+        : operation === "create" ? adapter.createEvent(command) : operation === "reschedule" ? adapter.rescheduleEvent(command)
+        : operation === "cancel" ? adapter.cancelEvent(command) : adapter.inspectEvent(command);
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+      expect(timeout).toHaveBeenCalledWith(10_000);
+      controller.abort();
+      await expect(pending).resolves.toMatchObject({ ok: false, error: { code: "PROVIDER_UNAVAILABLE" } });
+      expect(fetcher).toHaveBeenCalledOnce();
+    } finally { timeout.mockRestore(); }
+  });
+
   it("uses Google's FreeBusy endpoint with the configured calendar ID in the request body", async () => {
     const fetcher = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
       calendars: { "yibo-test@example.com": { busy: [{ start: "2026-08-24T15:00:00.000Z", end: "2026-08-24T15:30:00.000Z" }] } },
@@ -20,6 +44,21 @@ describe("GoogleCalendarAdapter", () => {
     expect(fetcher).toHaveBeenCalledWith(new URL("https://www.googleapis.com/calendar/v3/freeBusy"), expect.objectContaining({
       method: "POST", body: expect.stringContaining("yibo-test@example.com"),
     }));
+  });
+
+  it.each([
+    {}, { calendars: {} }, { calendars: { calendar: {} } },
+    { calendars: { calendar: { busy: null } } },
+    { calendars: { calendar: { busy: [{ start: "invalid", end: "invalid" }] } } },
+    { calendars: { calendar: { busy: [{ start: "2026-08-24T16:00:00Z", end: "2026-08-24T15:00:00Z" }] } } },
+    { calendars: { calendar: { busy: [{ start: "2026-08-24T15:00:00", end: "2026-08-24T16:00:00" }] } } },
+  ])("fails closed for incomplete or invalid FreeBusy data %j", async payload => {
+    const oauth = { status: async () => ({ configured: true, connected: true }), accessToken: async () => "synthetic-token" } as unknown as GoogleOAuthService;
+    const adapter = new GoogleCalendarAdapter(calendarResolver("calendar", "America/Denver"), oauth,
+      async () => new Response(JSON.stringify(payload)));
+    await expect(adapter.getBusyIntervals({ tenantId: "tenant-1", locationId: "default", employeeId: "employee-1",
+      rangeStart: "2026-08-24T00:00:00Z", rangeEnd: "2026-08-25T00:00:00Z" }))
+      .resolves.toMatchObject({ ok: false, error: { code: "PROVIDER_UNAVAILABLE" } });
   });
 
   it("writes an 11:00 AM Chicago appointment as 11:00 AM Central in Google Calendar", async () => {

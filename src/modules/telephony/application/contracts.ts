@@ -2,6 +2,8 @@ import type { Result } from "../../../shared/domain/result.js";
 import type { CallId, ISODateTime } from "../../../shared/types/identifiers.js";
 
 export interface TelephonyGateway {
+  /** Transport readiness, not proof of live audio or provider acceptance. */
+  isConnected?(): boolean;
   answer(callId: CallId): Promise<Result<void, TelephonyError>>;
   hangup(callId: CallId): Promise<Result<void, TelephonyError>>;
   transfer(callId: CallId, destination: TransferDestination): Promise<Result<void, TelephonyError>>;

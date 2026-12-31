@@ -44,29 +44,71 @@ export class AsteriskAriClient implements ConnectableAsteriskClient, AsteriskMed
     try { await this.connecting; } finally { this.connecting = undefined; }
   }
 
+  isConnected(): boolean { return !this.closing && this.socket?.readyState === WebSocket.OPEN; }
+
   private async openSocket(): Promise<void> {
-    this.log("telephony.ari.websocket_connecting", { application: this.options.application, host: this.baseUrl.host });
+    this.log("telephony.ari.websocket_connecting");
     const url = new URL("/ari/events", this.baseUrl);
     url.searchParams.set("app", this.options.application);
-    url.searchParams.set("api_key", `${this.options.username}:${this.options.password}`);
-    const socket = new WebSocket(url);
+    const socket = new WebSocket(url, { headers: {
+      authorization: `Basic ${Buffer.from(`${this.options.username}:${this.options.password}`).toString("base64")}`,
+    } });
     this.socket = socket;
+    let openedOnce = false;
+    let awaitingPong = false;
+    let heartbeat: NodeJS.Timeout | undefined;
+    // Install lifecycle handlers before awaiting the handshake, including a
+    // permanent error handler for terminate() during startup/shutdown.
+    socket.on("error", () => this.log("telephony.ari.error", { code: "CONNECTION_FAILED" }));
+    socket.on("message", (message) => { if (this.socket === socket && !this.closing) this.onMessage(message.toString()); });
+    socket.on("pong", () => { awaitingPong = false; });
+    socket.on("close", () => {
+      clearInterval(heartbeat);
+      if (this.socket !== socket) return;
+      this.socket = undefined;
+      this.log("telephony.ari.disconnected");
+      if (openedOnce) this.scheduleReconnect();
+    });
     await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => { cleanup(); socket.terminate(); reject(new Error("Asterisk ARI websocket connection timed out")); }, 10_000);
-      const opened = () => { cleanup(); this.reconnectAttempt = 0; resolve(); };
-      const failed = (error: Error) => { cleanup(); reject(error); };
-      const cleanup = () => { clearTimeout(timeout); socket.off("open", opened); socket.off("error", failed); };
+      const timeout = setTimeout(() => {
+        cleanup(); socket.terminate(); reject(new Error("Asterisk ARI websocket connection timed out"));
+      }, 10_000);
+      const opened = () => {
+        cleanup(); openedOnce = true; this.reconnectAttempt = 0;
+        heartbeat = setInterval(() => {
+          if (awaitingPong) {
+            this.log("telephony.ari.heartbeat_timeout");
+            socket.terminate();
+            return;
+          }
+          awaitingPong = true;
+          socket.ping();
+        }, 15_000);
+        heartbeat.unref();
+        resolve();
+      };
+      const failed = () => { cleanup(); reject(new Error("Asterisk ARI websocket connection failed")); };
+      const cleanup = () => {
+        clearTimeout(timeout); socket.off("open", opened); socket.off("error", failed); socket.off("close", failed);
+      };
       socket.once("open", opened);
       socket.once("error", failed);
+      socket.once("close", failed);
     });
-    socket.on("message", (message) => this.onMessage(message.toString()));
-    socket.on("close", () => { this.log("telephony.ari.disconnected"); if (this.socket === socket) this.socket = undefined; this.scheduleReconnect(); });
-    socket.on("error", (error) => this.log("telephony.ari.error", { error: safeError(error) }));
-    this.log("telephony.ari.connected", { application: this.options.application, host: this.baseUrl.host });
-    this.log("telephony.ari.application_subscribed", { application: this.options.application });
+    if (this.isConnected()) {
+      this.log("telephony.ari.connected");
+      this.log("telephony.ari.application_subscribed");
+    }
   }
 
-  close(): void { this.closing = true; if (this.reconnectTimer) clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined; this.socket?.close(); }
+  close(): void {
+    this.closing = true;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    // Gateway.close cleans owned calls before this. Bound control-socket shutdown
+    // even if the peer is unreachable or the handshake has not completed.
+    this.socket?.terminate();
+  }
 
   private scheduleReconnect(): void {
     if (this.closing || this.reconnectTimer) return;
@@ -146,7 +188,14 @@ export class AsteriskAriClient implements ConnectableAsteriskClient, AsteriskMed
   private onMessage(raw: string): void {
     let event: unknown;
     try { event = JSON.parse(raw); } catch { return; }
-    if (!isRecord(event) || !isRecord(event.channel)) return;
+    if (!isRecord(event)) return;
+    if (event.type === "ApplicationReplaced" && event.application === this.options.application) {
+      // Another owner must not trigger an endless subscription-stealing loop.
+      this.log("telephony.ari.application_replaced");
+      this.close();
+      return;
+    }
+    if (!isRecord(event.channel)) return;
     const channel = event.channel;
     const channelId = typeof channel.id === "string" ? channel.id : undefined;
     const occurredAt = typeof event.timestamp === "string" ? event.timestamp : new Date().toISOString();
@@ -185,7 +234,12 @@ export class AsteriskAriClient implements ConnectableAsteriskClient, AsteriskMed
     }
   }
 
-  private async emit(event: AsteriskEvent): Promise<void> { await Promise.all(this.handlers.map((handler) => handler(event))); }
+  private async emit(event: AsteriskEvent): Promise<void> {
+    await Promise.all(this.handlers.map(async handler => {
+      try { await handler(event); }
+      catch { this.log("telephony.ari.handler_failed", { code: "RUNTIME_ERROR" }); }
+    }));
+  }
 }
 
 const safeError = (value: unknown) => (value instanceof Error ? value.message : "Unexpected ARI socket error").replace(/(api_key=|Authorization:).*$/i, "[redacted]").slice(0, 300);

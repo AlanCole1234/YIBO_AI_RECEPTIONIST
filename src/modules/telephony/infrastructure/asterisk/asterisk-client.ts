@@ -10,6 +10,7 @@ export type AsteriskEvent =
   | { type: "DTMF_RECEIVED"; channelId: string; digit: string; occurredAt: string };
 
 export interface AsteriskClient {
+  isConnected?(): boolean;
   answer(channelId: string): Promise<void>;
   hangup(channelId: string): Promise<void>;
   transfer(channelId: string, target: { kind: "phone" | "extension"; value: string }): Promise<void>;

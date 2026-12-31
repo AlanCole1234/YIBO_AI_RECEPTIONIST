@@ -30,14 +30,19 @@ export class GoogleCalendarAdapter implements CalendarPort, AppointmentCalendarP
         rangeStart: traceDateTime(query.rangeStart, timeZone),
         rangeEnd: traceDateTime(query.rangeEnd, timeZone),
       });
-      const response = await this.fetcher(new URL("https://www.googleapis.com/calendar/v3/freeBusy"), {
+      const response = await this.request(new URL("https://www.googleapis.com/calendar/v3/freeBusy"), {
         method: "POST", headers: { authorization: `Bearer ${token.value}`, "content-type": "application/json" },
         body: JSON.stringify({ timeMin: query.rangeStart, timeMax: query.rangeEnd, timeZone, items: [{ id: calendarId }] }),
       });
       if (!response.ok) return failure(providerError(response.status));
       const body = await response.json() as { calendars?: Record<string, { busy?: Array<{ start: string; end: string }>; errors?: unknown[] }> };
       if (body.calendars?.[calendarId]?.errors?.length) return failure({ code: "PROVIDER_UNAVAILABLE" as const, retryable: false });
-      const busy = body.calendars?.[calendarId]?.busy ?? [];
+      const busy = body.calendars?.[calendarId]?.busy;
+      // A missing calendar/result is not evidence of an empty calendar. Never
+      // offer a slot when the provider did not return usable availability.
+      if (!Array.isArray(busy) || !busy.every(validBusyInterval)) {
+        return failure({ code: "PROVIDER_UNAVAILABLE" as const, retryable: true });
+      }
       googleLog("calendar.trace.google.availability.response", {
         tenantId: query.tenantId,
         locationId: query.locationId,
@@ -94,7 +99,7 @@ export class GoogleCalendarAdapter implements CalendarPort, AppointmentCalendarP
         });
         return success({ provider: "google-calendar", externalEventId: prior.id ?? externalEventId });
       }
-      const response = await this.fetcher(url, {
+      const response = await this.request(url, {
         method: "POST", headers: { authorization: `Bearer ${token.value}`, "content-type": "application/json", "x-goog-request-id": command.idempotencyKey },
         body: JSON.stringify({
           id: externalEventId,
@@ -169,7 +174,7 @@ export class GoogleCalendarAdapter implements CalendarPort, AppointmentCalendarP
       const etag = command.expectedEtag ?? await this.currentEtag(command, token.value, assignment.value.calendarId);
       if (typeof etag !== "string") return etag;
       const timeZone = assignment.value.timezone;
-      const response = await this.fetcher(this.eventUrl(command.externalEventId, assignment.value.calendarId), {
+      const response = await this.request(this.eventUrl(command.externalEventId, assignment.value.calendarId), {
         method: "PATCH",
         headers: { authorization: `Bearer ${token.value}`, "content-type": "application/json", "if-match": etag },
         // Preserve event identity, attendees, reminders, notes, and other fields.
@@ -194,7 +199,7 @@ export class GoogleCalendarAdapter implements CalendarPort, AppointmentCalendarP
     try {
       const etag = command.expectedEtag ?? await this.currentEtag(command, token.value, assignment.value.calendarId);
       if (typeof etag !== "string") return etag;
-      const response = await this.fetcher(this.eventUrl(command.externalEventId, assignment.value.calendarId), {
+      const response = await this.request(this.eventUrl(command.externalEventId, assignment.value.calendarId), {
         method: "DELETE", headers: { authorization: `Bearer ${token.value}`, "if-match": etag },
       });
       if (!response.ok) return failure<AppointmentCalendarError>(eventOperationError(response.status));
@@ -248,7 +253,7 @@ export class GoogleCalendarAdapter implements CalendarPort, AppointmentCalendarP
     url.searchParams.set("privateExtendedProperty", `yiboOperationId=${operationId}`);
     url.searchParams.set("maxResults", "2");
     url.searchParams.set("showDeleted", "false");
-    const response = await this.fetcher(url, { headers: { authorization: `Bearer ${token}` } });
+    const response = await this.request(url, { headers: { authorization: `Bearer ${token}` } });
     if (response.status === 404) return null;
     if (!response.ok) return "error" as const;
     const body = await response.json() as { items?: GoogleEvent[] };
@@ -261,7 +266,7 @@ export class GoogleCalendarAdapter implements CalendarPort, AppointmentCalendarP
   }
 
   private async readOwnedEvent(command: { tenantId: string; appointmentId: string; externalEventId: string }, token: string, calendarId: string) {
-    const response = await this.fetcher(this.eventUrl(command.externalEventId, calendarId), { headers: { authorization: `Bearer ${token}` } });
+    const response = await this.request(this.eventUrl(command.externalEventId, calendarId), { headers: { authorization: `Bearer ${token}` } });
     if (!response.ok) return failure<AppointmentCalendarError>(eventOperationError(response.status));
     const event = await response.json() as GoogleEvent;
     if (event.status === "cancelled") return failure<AppointmentCalendarError>({ code: "EVENT_NOT_FOUND" });
@@ -273,6 +278,12 @@ export class GoogleCalendarAdapter implements CalendarPort, AppointmentCalendarP
       return eventMismatch("The calendar event does not belong to this appointment.");
     }
     return success(event);
+  }
+
+  private request(input: string | URL, init: RequestInit): Promise<Response> {
+    // The signal also bounds body reads. Never replay an uncertain write here;
+    // appointment recovery owns idempotency and reconciliation.
+    return this.fetcher(input, { ...init, signal: AbortSignal.timeout(10_000), redirect: "error" });
   }
 
   private async tokenFor(tenantId: string) {
@@ -332,3 +343,11 @@ const traceDateTime = (value: string, timeZone: string) => {
     ? { input: value, invalid: true }
     : { input: value, iso: instant.toISOString(), ...dateTimeInTimezone(instant, timeZone) };
 };
+
+function validBusyInterval(value: unknown): value is { start: string; end: string } {
+  if (typeof value !== "object" || value === null) return false;
+  const { start, end } = value as { start?: unknown; end?: unknown };
+  const instant = (time: unknown): time is string => typeof time === "string"
+    && /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(time) && Number.isFinite(Date.parse(time));
+  return instant(start) && instant(end) && Date.parse(start) < Date.parse(end);
+}
