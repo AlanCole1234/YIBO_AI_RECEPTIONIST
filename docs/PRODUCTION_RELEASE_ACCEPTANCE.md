@@ -4,6 +4,17 @@ This document is the final operator checklist for YIBO production release. It re
 what the repository can verify automatically and what still requires the intended live
 environment. Do not mark a live item complete from mocked or synthetic-provider tests.
 
+## Latest local candidate — December 31, 2026
+
+Branch `codex/beta-readiness-audit`, runtime fixes `a695a00`, preflight `2902241`;
+base `6807006`. **942/942 offline tests**, both typechecks and dashboard build pass
+on Mac ARM64 / Node 26.7.0. This is local software evidence only: no new Linux CI,
+production preflight, live provider test, deployment or target-host restore was
+performed. All live checkboxes below remain subject to their own evidence. See the
+[current beta audit](BETA_READINESS_AUDIT_2026-12-31.md) for historical evidence,
+fixes, limitations and operator steps. Do not infer current acceptance from earlier
+7001 success or November staging readiness.
+
 ## Automated software gate
 
 Before touching live infrastructure, verify the exact candidate commit with:
@@ -106,6 +117,10 @@ information for acceptance.
 - Caller hangup and application-initiated hangup both clean up bridge, media channel,
   runtime session and call state.
 - No stale bridge/session remains after failure or normal completion.
+- Verify silent-network failure and reconnection without creating a second subscriber.
+- Confirm readiness becomes unavailable on connection loss; a green API health check alone is insufficient.
+- Verify a competing application owner causes an operator-visible stop, not an ownership fight.
+- Verify unattended restart/reboot recovery on the intended AWS phone host, separately from the Mac test.
 
 ### Email / Resend
 

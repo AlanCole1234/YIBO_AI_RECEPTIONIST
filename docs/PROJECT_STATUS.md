@@ -3,6 +3,24 @@
 Este archivo es la fuente de verdad viva del avance. Los documentos `BASELINE_*`
 son históricos y los ADR registran decisiones; ninguno sustituye este tablero.
 
+## Beta release audit — December 31, 2026 (current checkpoint)
+
+- Isolated branch `codex/beta-readiness-audit`, based on `6807006`; original phone
+  checkout, reviewed work, 7001 service, accounts and appointments preserved.
+- `a695a00`: ARI heartbeat/reconnect and ownership handling, live socket readiness,
+  fail-closed Calendar availability, complete route checks and bounded Google HTTP.
+- `2902241`: reject invalid production origin/callback/ARI/storage/safety settings.
+- **942/942 offline tests in 113 files**, backend/dashboard typechecks and production
+  dashboard build pass on Mac ARM64 / Node 26.7.0. No fresh Linux or provider test.
+- **Not released / not live-accepted.** Historic staging Calendar acceptance stands;
+  current grants, hosted real microphone, exact-candidate phone playback/recovery,
+  unattended AWS telephony and production restore/acceptance remain unverified.
+- The historical tables below record earlier milestones, not current live-host
+  state. DEPLOY-001 remains open for production/unattended phone, although separate
+  AWS website/API staging and historical backups have been completed.
+- [Current audit, fixes, evidence and ordered next actions](BETA_READINESS_AUDIT_2026-12-31.md).
+  No push, merge, deployment or live configuration changes in this checkpoint.
+
 ## AWS Voice Lab autenticado: activado con aprobación — 11 de noviembre de 2026
 
 - Opt-in `YIBO_HOSTED_VOICE_LAB=1`; dashboard de producción usa WSS same-origin
@@ -1051,7 +1069,7 @@ con `pnpm test` y `pnpm build`.
 | CLOSE-001 | DONE | ADR-008, end_call de sesión, guardas de acciones/interrupción y flush RTP final; 465 pruebas y build |
 | CLOSE-002 | DONE | Política de mapping protegida atómicamente por citas no canceladas; histórico/pending/fallos, override/fallback y E2E Google. Ver BOOKED_CALENDAR_ROUTES.md |
 | ACCEPT-001 | IN_PROGRESS | Browser sintético aprobado; usuario reporta 7001 funcional; faltan variantes live detalladas antes del piloto |
-| DEPLOY-001 | IN_PROGRESS | Preparación y restore sintético verificados; pendientes host separado, dominios, backup/restore off-host y aceptación desplegada |
+| DEPLOY-001 | IN_PROGRESS | AWS website/API staging y backups históricos documentados; pendientes teléfono AWS 24/7 y aceptación/restore del candidato de producción |
 | RISK-001 | DONE | Revisiones + guardia SQLite compartida, relectura bajo lock, conflictos UI/voz, dos procesos/fallos/identidad; 679 pruebas, 1 live omitida; APPOINTMENT_EDIT_PROTECTION.md |
 | RISK-002 | TODO | Producto/secretaría: validar flujo por IDs y necesidad de agenda/búsqueda antes de uso diario; BUSINESS_TEST_READINESS.md |
 

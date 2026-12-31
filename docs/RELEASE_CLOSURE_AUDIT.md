@@ -1,5 +1,17 @@
 # REL-002 — final software-roadmap closure audit
 
+## Current beta follow-up — December 31, 2026
+
+This September software-roadmap closure is historical, not current release approval.
+The [beta audit](BETA_READINESS_AUDIT_2026-12-31.md) compares it with the preserved
+candidate and records two new reliability/preflight commits, **942 passing offline
+tests**, both typechecks and build. Current migrations extend through 014; the
+schema-9 statement below describes only the September checkpoint. Historical AWS
+staging acceptance does not close production or unattended phone gates. Exact
+candidate live phone, hosted microphone and target-host acceptance remain open.
+
+## Historical closure evidence
+
 Date: **2026-09-20**. Audited implementation:
 `506228ad4af638f5319acf5ecf462ecc068b52c2` on
 `codex/integrate-telephony-and-finish`.
