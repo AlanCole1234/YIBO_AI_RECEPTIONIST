@@ -47,6 +47,29 @@ describe("release preflight", () => {
     expect(result.stdout).toContain("Release preflight passed");
   });
 
+  it.each([
+    ["YIBO_DASHBOARD_ORIGIN", "https://app.example.test/path"],
+    ["YIBO_DASHBOARD_ORIGIN", "https://synthetic:private-marker@app.example.test"],
+    ["GOOGLE_REDIRECT_URI", "https://app.example.test/wrong-callback"],
+    ["GOOGLE_REDIRECT_URI", "https://app.example.test/api/integrations/google/callback?private-marker=1"],
+    ["ASTERISK_ARI_URL", "http://synthetic:private-marker@10.0.0.10:8088/ari"],
+    ["YIBO_CALL_RECORDING", "on"], ["YIBO_OUTBOUND_DIALING", "enabled"],
+  ])("rejects incompatible %s configuration without echoing its value", (key, value) => {
+    const directory = mkdtempSync(join(tmpdir(), "yibo-release-preflight-"));
+    const path = join(directory, "synthetic.sqlite"); writeFileSync(path, "");
+    const result = run({ ...baseEnvironment(path), [key]: value });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(key);
+    expect(result.stderr).not.toContain("private-marker");
+  });
+
+  it("rejects a directory supplied as the database", () => {
+    const directory = mkdtempSync(join(tmpdir(), "yibo-release-preflight-"));
+    const result = run(baseEnvironment(directory));
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("YIBO_DATABASE_MX must be a regular file");
+  });
+
   it("rejects implicit tenant/region defaults and non-durable regional storage", () => {
     const environment = baseEnvironment("/definitely/missing/yibo.sqlite");
     delete environment.YIBO_TENANT_ID;

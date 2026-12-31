@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 
 const env = process.env;
 const errors = [];
@@ -44,14 +44,20 @@ for (const name of ["YIBO_TOKEN_ENCRYPTION_KEY", "YIBO_ADMIN_SESSION_KEY"]) {
 
 try {
   const origin = new URL(env.YIBO_DASHBOARD_ORIGIN ?? "");
-  if (origin.protocol !== "https:") errors.push("YIBO_DASHBOARD_ORIGIN must use HTTPS in production");
+  if (origin.protocol !== "https:" || origin.username || origin.password
+    || origin.pathname !== "/" || origin.search || origin.hash) {
+    errors.push("YIBO_DASHBOARD_ORIGIN must be an HTTPS origin without credentials, path, query or fragment");
+  }
 } catch {
   errors.push("YIBO_DASHBOARD_ORIGIN must be a valid HTTPS origin");
 }
 
 try {
   const redirect = new URL(env.GOOGLE_REDIRECT_URI ?? "");
-  if (redirect.protocol !== "https:") errors.push("GOOGLE_REDIRECT_URI must use HTTPS in production");
+  if (redirect.protocol !== "https:" || redirect.username || redirect.password
+    || redirect.pathname !== "/api/integrations/google/callback" || redirect.search || redirect.hash) {
+    errors.push("GOOGLE_REDIRECT_URI must use HTTPS and the /api/integrations/google/callback path without credentials, query or fragment");
+  }
 } catch {
   errors.push("GOOGLE_REDIRECT_URI must be a valid HTTPS URL");
 }
@@ -72,12 +78,18 @@ if (region && ["MX", "US"].includes(region)) {
   const databaseName = `YIBO_DATABASE_${region}`;
   const databasePath = env[databaseName]?.trim();
   if (!databasePath) errors.push(`${databaseName} is required for a production release`);
-  else if (!existsSync(databasePath)) errors.push(`${databaseName} does not exist: ${databasePath}`);
+  else if (!existsSync(databasePath)) errors.push(`${databaseName} does not exist`);
+  else {
+    try { if (!statSync(databasePath).isFile()) errors.push(`${databaseName} must be a regular file`); }
+    catch { errors.push(`${databaseName} could not be inspected`); }
+  }
 }
 
 try {
   const ari = new URL(env.ASTERISK_ARI_URL ?? "");
-  if (!["http:", "https:"].includes(ari.protocol)) errors.push("ASTERISK_ARI_URL must use HTTP or HTTPS");
+  if (!["http:", "https:"].includes(ari.protocol) || ari.username || ari.password || ari.search || ari.hash) {
+    errors.push("ASTERISK_ARI_URL must use HTTP or HTTPS without embedded credentials, query or fragment");
+  }
 } catch {
   errors.push("ASTERISK_ARI_URL must be a valid HTTP(S) URL");
 }
@@ -85,6 +97,12 @@ try {
 if (env.PORT) {
   const port = Number(env.PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) errors.push("PORT must be an integer between 1 and 65535");
+}
+
+// Match the runtime's inbound-only, no-recording safety contract.
+const disabledValues = new Set(["", "0", "false", "off", "disabled", "no"]);
+for (const name of ["YIBO_CALL_RECORDING", "YIBO_OUTBOUND_DIALING"]) {
+  if (!disabledValues.has(env[name]?.trim().toLowerCase() ?? "")) errors.push(`${name} must remain disabled`);
 }
 
 if (errors.length) {
