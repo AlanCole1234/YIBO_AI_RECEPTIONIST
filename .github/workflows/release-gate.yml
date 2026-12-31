@@ -2,7 +2,7 @@ name: Release gate
 
 on:
   push:
-    branches: [main, codex/release-blockers]
+    branches: [main, codex/release-blockers, codex/beta-readiness-audit]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -28,5 +28,5 @@ jobs:
           node-version: 22.13.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm test
+      - run: pnpm exec vitest run --dir tests --exclude '**/*.live.test.ts' --maxWorkers 2 --minWorkers 1
       - run: pnpm build
