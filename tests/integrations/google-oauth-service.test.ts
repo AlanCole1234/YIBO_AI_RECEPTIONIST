@@ -16,6 +16,25 @@ const signedState = (returnTo: string, expiresAt = Date.now() + 60_000): string 
 };
 
 describe("GoogleOAuthService", () => {
+  it.each([null, [], { access_token: 42, refresh_token: "synthetic" },
+    { access_token: "synthetic", refresh_token: {} },
+    { access_token: "synthetic", refresh_token: "synthetic", expires_in: "3600" },
+    { access_token: "synthetic", refresh_token: "synthetic", expires_in: -1 },
+    { access_token: "synthetic", refresh_token: "synthetic", expires_in: 1e300 },
+  ])("rejects malformed token responses without overwriting the saved grant: %j", async payload => {
+    for (const operation of ["authorize", "refresh"] as const) {
+      const tokens = new MemoryTokenStore();
+      tokens.value = { accessToken: "synthetic-old", refreshToken: "synthetic-refresh", expiresAt: "2020-01-01T00:00:00Z" };
+      const original = tokens.value;
+      const service = new GoogleOAuthService(config, tokens, async () => new Response(JSON.stringify(payload)));
+      const pending = operation === "authorize"
+        ? service.completeAuthorization("synthetic-code", signedState("http://localhost:5173"))
+        : service.accessToken("tenant-1");
+      await expect(pending).resolves.toBeNull();
+      expect(tokens.value).toBe(original);
+    }
+  });
+
   it.each(["authorize", "refresh", "verify"] as const)("bounds stalled %s requests without overwriting the grant", async operation => {
     const tokens = new MemoryTokenStore();
     tokens.value = { accessToken: "synthetic-access", refreshToken: "synthetic-refresh",
@@ -168,6 +187,16 @@ describe("GoogleOAuthService", () => {
     if (!state) throw new Error("Expected state");
     const restarted = new GoogleOAuthService(config, tokens, async () => new Response(JSON.stringify({ access_token: "access", refresh_token: "refresh" }), { status: 200 }));
     await expect(restarted.completeAuthorization("code", state)).resolves.toEqual({ tenantId: "tenant-1", returnTo: "http://localhost:5173" });
+  });
+
+  it("retains a rotated refresh token when Google supplies one", async () => {
+    const tokens = new MemoryTokenStore();
+    tokens.value = { accessToken: "synthetic-old", refreshToken: "synthetic-old-refresh", expiresAt: "2020-01-01T00:00:00Z" };
+    const service = new GoogleOAuthService(config, tokens, async () => new Response(JSON.stringify({
+      access_token: "synthetic-new", refresh_token: "synthetic-new-refresh", expires_in: 3600,
+    })));
+    await expect(service.accessToken("tenant-1")).resolves.toBe("synthetic-new");
+    expect(tokens.value?.refreshToken).toBe("synthetic-new-refresh");
   });
 
   it("refreshes an expired access token without exposing the refresh token", async () => {

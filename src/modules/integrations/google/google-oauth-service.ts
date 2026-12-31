@@ -44,7 +44,7 @@ export class GoogleOAuthService {
     const pending = this.readState(state);
     if (!pending || !code || !this.isConfigured()) return null;
 
-    let payload: { access_token?: string; refresh_token?: string; expires_in?: number };
+    let token: GoogleToken | null;
     try {
       const response = await this.fetcher("https://oauth2.googleapis.com/token", {
         signal: AbortSignal.timeout(10_000), redirect: "error",
@@ -56,13 +56,10 @@ export class GoogleOAuthService {
         }),
       });
       if (!response.ok) return null;
-      payload = await response.json();
+      token = readTokenResponse(await response.json());
     } catch { return null; }
-    if (!payload.access_token || !payload.refresh_token) return null;
-    await this.tokens.save(pending.tenantId, {
-      accessToken: payload.access_token, refreshToken: payload.refresh_token,
-      expiresAt: new Date(Date.now() + (payload.expires_in ?? 3600) * 1000).toISOString(),
-    });
+    if (!token?.refreshToken) return null;
+    await this.tokens.save(pending.tenantId, token);
     return { tenantId: pending.tenantId, returnTo: pending.returnTo };
   }
 
@@ -76,7 +73,7 @@ export class GoogleOAuthService {
     if (new Date(current.expiresAt).valueOf() > Date.now() + 60_000) return current.accessToken;
     if (!current.refreshToken || !this.isConfigured()) return null;
 
-    let payload: { access_token?: string; expires_in?: number };
+    let token: GoogleToken | null;
     try {
       const response = await this.fetcher("https://oauth2.googleapis.com/token", {
         signal: AbortSignal.timeout(10_000), redirect: "error",
@@ -87,15 +84,11 @@ export class GoogleOAuthService {
         }),
       });
       if (!response.ok) return null;
-      payload = await response.json();
+      token = readTokenResponse(await response.json(), current.refreshToken);
     } catch { return null; }
-    if (!payload.access_token) return null;
-    const refreshed: GoogleToken = {
-      accessToken: payload.access_token, refreshToken: current.refreshToken,
-      expiresAt: new Date(Date.now() + (payload.expires_in ?? 3600) * 1000).toISOString(),
-    };
-    await this.tokens.save(tenantId, refreshed);
-    return refreshed.accessToken;
+    if (!token) return null;
+    await this.tokens.save(tenantId, token);
+    return token.accessToken;
   }
 
   async verifyCalendarAccess(tenantId: string, calendarId: string): Promise<GoogleCalendarAccessStatus> {
@@ -161,3 +154,19 @@ const isAllowedDashboardUrl = (value: string, dashboardOrigin?: string): boolean
     return local || hosted;
   } catch { return false; }
 };
+
+/** Provider JSON is untrusted even after a successful HTTP response. */
+function readTokenResponse(value: unknown, previousRefreshToken?: string): GoogleToken | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const payload = value as Record<string, unknown>;
+  const nonempty = (field: unknown): field is string => typeof field === "string" && field.trim().length > 0;
+  if (!nonempty(payload.access_token)) return null;
+  if (payload.refresh_token !== undefined && !nonempty(payload.refresh_token)) return null;
+  const seconds = payload.expires_in === undefined ? 3600 : payload.expires_in;
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return null;
+  const expiresAt = new Date(Date.now() + seconds * 1000);
+  if (!Number.isFinite(expiresAt.valueOf())) return null;
+  const refreshToken = payload.refresh_token as string | undefined ?? previousRefreshToken;
+  return { accessToken: payload.access_token, expiresAt: expiresAt.toISOString(),
+    ...(refreshToken ? { refreshToken } : {}) };
+}

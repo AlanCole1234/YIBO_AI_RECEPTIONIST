@@ -55,6 +55,37 @@ describe("ARI control connection lifecycle", () => {
     expect(client.isConnected()).toBe(true);
   });
 
+  it("keeps a healthy peer connected across heartbeat intervals", async () => {
+    const realInterval = globalThis.setInterval;
+    let heartbeat: (() => void) | undefined;
+    vi.spyOn(globalThis, "setInterval").mockImplementation(((callback: () => void, delay?: number) => {
+      if (delay === 15_000) heartbeat = callback;
+      return realInterval(callback, delay);
+    }) as typeof setInterval);
+    const { client, peers, log } = await fixture();
+    await client.connect();
+    // An incoming DTMF event sent after each pong proves the client event loop
+    // has consumed the pong before the next synthetic interval.
+    const event = vi.fn(async () => {}); client.onEvent(event);
+    peers[0]!.on("ping", () => peers[0]!.send(JSON.stringify({ type: "ChannelDtmfReceived", digit: "1", channel: { id: "synthetic" } })));
+    for (let count = 1; count <= 3; count++) {
+      heartbeat!(); await vi.waitFor(() => expect(event).toHaveBeenCalledTimes(count));
+    }
+    expect(client.isConnected()).toBe(true);
+    expect(peers).toHaveLength(1);
+    expect(log).not.toHaveBeenCalledWith("telephony.ari.heartbeat_timeout");
+  });
+
+  it("cancels pending reconnection on explicit shutdown", async () => {
+    const { client, peers, log } = await fixture();
+    await client.connect(); peers[0]!.terminate();
+    await vi.waitFor(() => expect(log.mock.calls.some(([event]) => event === "telephony.ari.reconnect_scheduled")).toBe(true));
+    client.close();
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    expect(peers).toHaveLength(1);
+    expect(client.isConnected()).toBe(false);
+  });
+
   it("does not steal a subscription back from another owner", async () => {
     const { client, peers, log } = await fixture();
     await client.connect();
