@@ -3,6 +3,18 @@
 Este archivo es la fuente de verdad viva del avance. Los documentos `BASELINE_*`
 son históricos y los ADR registran decisiones; ninguno sustituye este tablero.
 
+## Linux beta validation passed — December 31, 2026 (current)
+
+- Owner approved publication; `codex/beta-readiness-audit` is now on GitHub.
+- Exact commit `5dc2b9d`: Ubuntu/Linux x64, Node 22.13.0, pnpm 11.19.0;
+  frozen install, **952/952 offline tests in 113 files**, both typechecks/build pass.
+- [Successful Release gate run 53](https://github.com/AlanCole1234/YIBO_AI_RECEPTIONIST/actions/runs/53051154010).
+  No Linux failures or runtime changes were needed.
+- Ready for controlled candidate live testing; not live-accepted or released.
+  Working 7001 has not been switched to the candidate. No deploy, merge, routing,
+  credentials, AWS or appointment changes. The publication blocker below is historical.
+- [Evidence and ordered live-test sequence](BETA_READINESS_AUDIT_2026-12-31.md).
+
 ## Commit review follow-up — Linux CI awaiting publication approval
 
 - `ae87c71` validates Google token-response shape/expiry before saving grants and

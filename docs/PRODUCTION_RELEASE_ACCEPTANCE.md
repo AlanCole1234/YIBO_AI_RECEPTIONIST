@@ -4,6 +4,16 @@ This document is the final operator checklist for YIBO production release. It re
 what the repository can verify automatically and what still requires the intended live
 environment. Do not mark a live item complete from mocked or synthetic-provider tests.
 
+## Linux software gate — passed December 31, 2026
+
+Published candidate `5dc2b9d373edd99cbf00b41460c9340ef8ed38b8` passed
+[Ubuntu CI run 53](https://github.com/AlanCole1234/YIBO_AI_RECEPTIONIST/actions/runs/53051154010):
+frozen install, **952/952 offline tests**, backend/dashboard typechecks and build,
+Node 22.13.0 / pnpm 11.19.0 / Linux x64. No live-provider tests ran. The candidate
+is ready for controlled live testing; all live, deployment and production preflight
+evidence requirements below remain open. Publication approval was granted; the
+following earlier blocked status is historical. Working 7001 remains untouched.
+
 ## Review follow-up
 
 Local review commit `ae87c71` and CI preparation `3ee2bf2`: **952/952 offline tests**,

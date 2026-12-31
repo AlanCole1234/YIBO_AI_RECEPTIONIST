@@ -1,9 +1,46 @@
 # First beta readiness audit — December 31, 2026
 
-**Decision: local software candidate ready for review; live beta/customer release is not accepted.**
+**Decision: reviewed candidate passed Linux CI and is ready for controlled live testing; live beta/customer release is not accepted.**
 Branch: `codex/beta-readiness-audit`. Base: `6807006`, preserving the newer local
 checkpoint on top of draft PR #21 (`1b55ece`). No merge, push, deployment, account
 access, routing change, service restart or existing appointment mutation was performed.
+
+## Linux CI accepted — December 31, 2026
+
+The owner explicitly approved publishing the beta branch and running Linux CI.
+Branch `codex/beta-readiness-audit` was published; the earlier publication block
+below is resolved. GitHub Actions [Release gate run 53](https://github.com/AlanCole1234/YIBO_AI_RECEPTIONIST/actions/runs/53051154010)
+completed successfully on exact commit `5dc2b9d373edd99cbf00b41460c9340ef8ed38b8`.
+
+- Ubuntu runner, Linux x64, Node `22.13.0`, repository-pinned pnpm `11.19.0`.
+- Frozen-lockfile dependency installation: passed.
+- Backend and dashboard typechecks: passed.
+- Full offline suite: **952/952 tests, 113 files**, 44.68 seconds.
+- Production dashboard build: passed.
+- No CI failures, test relaxations, dependency changes or runtime patches were needed.
+- Optional live tests explicitly excluded; no provider credentials were supplied.
+
+The candidate is ready for an operator-assisted live acceptance session, not a
+customer release. The working 7001 process was not replaced, stopped or connected
+to from this task. No deployment, merge, routing change, AWS action or existing
+appointment mutation occurred. The evidence documentation added after this run
+does not change executable code. Subsequent branch CI runs are visible in GitHub.
+
+### Live test sequence
+
+1. Identify the version currently owning 7001 and an idle test window. Do not start
+   the candidate while that application is already owned. Any controlled switch
+   must preserve the existing route, keep the previous launcher available and be
+   explicitly coordinated with the owner; no switch has occurred yet.
+2. Audio first: short and ordinary replies, multiple turns, interruption, goodbye,
+   then confirm call/media/bridge cleanup. Use fictional names only.
+3. After verifying the dedicated test-calendar grant and mappings, create one new
+   labeled fictional appointment, move it twice with the same Google event identity,
+   and cancel only that new event. Confirm business-local time and UTC readback.
+4. Hosted microphone acceptance must identify the version actually deployed.
+   Current staging is not this branch; testing this candidate there requires a
+   separately approved staging deployment. Do not mark candidate hosted acceptance
+   from tests of an older release.
 
 ## Scope and evidence quality
 

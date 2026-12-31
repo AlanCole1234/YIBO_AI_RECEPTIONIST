@@ -1,5 +1,13 @@
 # REL-002 — final software-roadmap closure audit
 
+## Linux validation follow-up
+
+Owner-approved publication and [Linux CI run 53](https://github.com/AlanCole1234/YIBO_AI_RECEPTIONIST/actions/runs/53051154010)
+now verify candidate `5dc2b9d`: **952 passing offline tests**, frozen install,
+both typechecks and build on Node 22.13.0 / Linux x64. The candidate is ready for
+controlled live testing. This does not close live phone, hosted microphone,
+unattended AWS or production acceptance. No live service or routing was changed.
+
 ## Current beta follow-up — December 31, 2026
 
 This September software-roadmap closure is historical, not current release approval.
