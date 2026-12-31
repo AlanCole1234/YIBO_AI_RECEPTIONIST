@@ -11,7 +11,7 @@ import type {
 import type { ConversationUsageRecorder } from "../ports/conversation-usage.js";
 
 export interface AudioSink {
-  /** Finish a completed final turn, padding a transport packet if necessary. */
+  /** Finish a completed audio turn, padding a phone packet or initiating final browser playback acknowledgement. */
   finishAudio?(assistantTurnId: string): void;
   onFirstAudioSent?(listener: (assistantTurnId: string) => void): () => void;
   write(frame: AudioFrame, assistantTurnId: string): Promise<void>;

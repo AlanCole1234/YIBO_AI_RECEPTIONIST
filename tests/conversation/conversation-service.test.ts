@@ -1,3 +1,4 @@
+import { PcmuRtpPacer } from "../../src/modules/telephony/infrastructure/asterisk/asterisk-rtp-voice-media-gateway.js";
 import { operationalLog } from "../../src/shared/observability/operational-log.js";
 import { isCallEnded, markCallEnded, resetCallLiveness, configureCallLiveness, MemoryCallLivenessStore, restoreDefaultCallLiveness } from "../../src/modules/calls/index.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -83,6 +84,57 @@ const start = (value: ReturnType<typeof fixture>) => value.service.start({
 
 describe("ConversationService", () => {
   afterEach(() => resetCallLiveness());
+
+  it.each(["audio-first", "response-first"])("drains a partial ordinary phone turn before the next turn (%s)", async order => {
+    vi.useFakeTimers();
+    const value = fixture();
+    const packets: Array<{ payload: Uint8Array; turn: string }> = [];
+    const pacer = new PcmuRtpPacer({
+      callId: "call-1",
+      send: async (payload, turn) => { packets.push({ payload, turn }); },
+      log: () => {},
+      monotonicNow: () => Date.now(),
+    });
+    const finish = vi.fn((turn: string) => pacer.finishTurn(turn));
+    value.transport.outboundAudio.finishAudio = finish;
+    value.transport.outboundAudio.write = async (frame, turn) => pacer.enqueue(frame.data, turn);
+    value.transport.outboundAudio.interrupt = async () => { pacer.clear("barge_in"); return undefined; };
+    const session = await start(value);
+    try {
+      const runtime = value.runtime.latestSession;
+      const flush = () => vi.advanceTimersByTimeAsync(0);
+      const firstAudio = { type: "assistant.audio_completed" as const, assistantTurnId: "first" };
+      const done = { type: "assistant.response_done" as const, status: "completed" as const };
+      runtime.emit({ type: "assistant.response_created", responseId: "r1" });
+      runtime.emit({ type: "audio.delta", assistantTurnId: "first", frame: { ...audio(1), data: new Uint8Array(200).fill(42) } });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(packets).toHaveLength(1);
+      runtime.emit(order === "audio-first" ? firstAudio : done);
+      await flush();
+      expect(finish).not.toHaveBeenCalled();
+      runtime.emit(order === "audio-first" ? done : firstAudio);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(finish).toHaveBeenCalledTimes(1);
+      expect(finish).toHaveBeenCalledWith("first");
+      expect(packets.map(packet => packet.turn)).toEqual(["first", "first"]);
+      expect(packets[1]?.payload).toEqual(Uint8Array.from([...new Uint8Array(40).fill(42), ...new Uint8Array(120).fill(255)]));
+      expect(pacer.queueDepth()).toBe(0);
+      expect(value.closeTransport).not.toHaveBeenCalled();
+      runtime.emit({ type: "user.speech_started" });
+      runtime.emit({ type: "assistant.response_created", responseId: "r2" });
+      runtime.emit({ type: "audio.delta", assistantTurnId: "second", frame: { ...audio(2), data: new Uint8Array(160).fill(17) } });
+      runtime.emit({ type: "assistant.audio_completed", assistantTurnId: "second" });
+      runtime.emit(done);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(packets[2]).toEqual({ turn: "second", payload: new Uint8Array(160).fill(17) });
+      expect(pacer.queueDepth()).toBe(0);
+      expect(value.closeTransport).not.toHaveBeenCalled();
+    } finally {
+      await session.close();
+      pacer.stop("call_closed");
+      vi.useRealTimers();
+    }
+  });
 
   it("runs one side effect when the same voice tool call is delivered twice", async () => {
     const value = fixture();

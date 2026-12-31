@@ -76,6 +76,7 @@ class ActiveConversationSession implements ConversationSession {
   private responseComplete = false;
   private lastAudioTurn?: string;
   private audioComplete = false;
+  private phoneAudioFlushed = false;
   private playbackIdle = false;
   private ending?: { flushed: boolean; acknowledged: boolean; response: number; turn?: string; deadline: ReturnType<typeof setTimeout> };
   private endTail?: ReturnType<typeof setTimeout>;
@@ -166,6 +167,7 @@ class ActiveConversationSession implements ConversationSession {
         else if (this.ending && this.ending.turn !== event.assistantTurnId) this.cancelCallEnd();
         this.lastAudioTurn = event.assistantTurnId;
         this.audioComplete = false;
+        this.phoneAudioFlushed = false;
         this.playbackIdle = false;
         try {
           await this.bounded(this.dependencies.command.transport.outboundAudio.write(event.frame, event.assistantTurnId), 5_000);
@@ -202,6 +204,7 @@ class ActiveConversationSession implements ConversationSession {
         this.responseComplete = false;
         this.lastAudioTurn = undefined;
         this.audioComplete = false;
+        this.phoneAudioFlushed = false;
         return;
       case "assistant.response_done":
         if (event.status === "failed" && this.ending) {
@@ -343,13 +346,23 @@ class ActiveConversationSession implements ConversationSession {
   }
 
   private checkCallEnd(): void {
+    // Phone RTP requires complete 20 ms frames for every successful response,
+    // not only the farewell. Wait for both completion events so a cancelled
+    // response or stale audio event cannot flush an interrupted turn.
+    const phone = this.dependencies.command.agent.channel === "phone";
+    if (phone && this.lastAudioTurn && this.audioComplete && this.responseComplete
+      && !this.phoneAudioFlushed && !this.closePromise && !this.completionSettled) {
+      this.phoneAudioFlushed = true;
+      this.dependencies.command.transport.outboundAudio.finishAudio?.(this.lastAudioTurn);
+    }
     const end = this.ending;
     if (!end || !end.turn || !end.acknowledged || end.response !== this.responseSequence || end.turn !== this.lastAudioTurn
       || !this.responseComplete || !this.audioComplete || this.activeTools
       || this.mutationUncertain || this.closePromise || this.completionSettled) return;
     if (!end.flushed) {
       end.flushed = true;
-      this.dependencies.command.transport.outboundAudio.finishAudio?.(end.turn);
+      // Voice Lab uses finishAudio for its explicit final-playback handshake.
+      if (!phone) this.dependencies.command.transport.outboundAudio.finishAudio?.(end.turn);
     }
     if (!this.isPlaybackIdle() || this.endTail) return;
     // The last PCMU packet represents 20 ms of sound after local UDP send completes.
