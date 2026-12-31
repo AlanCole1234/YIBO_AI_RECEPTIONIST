@@ -4,6 +4,13 @@ This document is the final operator checklist for YIBO production release. It re
 what the repository can verify automatically and what still requires the intended live
 environment. Do not mark a live item complete from mocked or synthetic-provider tests.
 
+## Review follow-up
+
+Local review commit `ae87c71` and CI preparation `3ee2bf2`: **952/952 offline tests**,
+both typechecks and build pass. Linux CI has not run: explicit approval to publish
+the isolated branch to the public GitHub repository is pending after automatic
+approval review rejected the push. No deployment, routing or live service changes.
+
 ## Latest local candidate — December 31, 2026
 
 Branch `codex/beta-readiness-audit`, runtime fixes `a695a00`, preflight `2902241`;

@@ -123,3 +123,35 @@ preserved base commits, before merging or deploying.
 
 The next milestone is candidate live acceptance, not feature expansion. Historical
 staging evidence and green offline tests cannot substitute for these gates.
+
+## Commit-review follow-up — Linux validation prepared, awaiting publication approval
+
+Reviewed the beta commits and found an additional malformed Google token-response
+path: null/non-string tokens or invalid expiry values could throw or reach grant
+storage. Six new regression cases reproduced failure. Commit `ae87c71` validates
+the complete response before saving, preserves the existing grant on malformed
+responses and retains a replacement refresh token when supplied. Added tests also
+verify healthy ARI ping/pong and cancellation of pending reconnect on shutdown.
+
+Fresh local verification after review: **952/952 offline tests in 113 files**,
+backend and dashboard typechecks, Vite build and whitespace checks pass. The OAuth
+focus passes 46 tests and ARI lifecycle focus passes 7. No live provider test ran.
+
+There is no local Docker/Podman/Colima runtime. Commit `3ee2bf2` prepares the existing
+Ubuntu GitHub Actions release gate for this isolated branch and explicitly excludes
+optional live-provider tests. It retains frozen dependency installation, both
+typechecks, full offline tests and build, with no deployment or secret inputs.
+
+GitHub is confirmed to be the public existing repository. Automatic approval review
+rejected the attempted branch push as external code publication requiring explicit
+user approval. The rejected command made no changes; both commits were subsequently
+saved locally only. The user has been asked to approve publication of this branch
+for Linux CI. **Linux validation has not run and readiness for candidate live testing
+is not declared yet.** No alternate publication method was attempted. Outgoing
+changed files were scanned for common secret patterns and sensitive filenames;
+none were flagged. This check does not substitute for review.
+
+Next action: after explicit publication approval, push the isolated branch, inspect
+and resolve the Ubuntu CI results, record the verified SHA/run, then schedule live
+acceptance without silently replacing the working 7001 subscriber. Phone routing,
+AWS, live services, credentials and existing appointments remain untouched.

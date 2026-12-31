@@ -3,6 +3,18 @@
 Este archivo es la fuente de verdad viva del avance. Los documentos `BASELINE_*`
 son históricos y los ADR registran decisiones; ninguno sustituye este tablero.
 
+## Commit review follow-up — Linux CI awaiting publication approval
+
+- `ae87c71` validates Google token-response shape/expiry before saving grants and
+  adds healthy-heartbeat/shutdown regressions. **952/952 offline tests**, both
+  typechecks and dashboard build pass locally.
+- `3ee2bf2` prepares Ubuntu CI on this isolated branch, with live-provider tests
+  explicitly excluded. No local Linux container runtime is available.
+- GitHub publication was blocked by automatic approval review pending explicit user
+  approval to publish to the public repository. No push or Linux run occurred.
+- Candidate live testing is not declared ready pending Linux results. 7001, routing,
+  AWS and existing data remain untouched. See the current audit follow-up below.
+
 ## Beta release audit — December 31, 2026 (current checkpoint)
 
 - Isolated branch `codex/beta-readiness-audit`, based on `6807006`; original phone
