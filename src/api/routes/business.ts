@@ -6,6 +6,14 @@ import { parseIfMatch } from "../optimistic-version.js";
 import { calendarMappings, verifyCalendarAccess } from "../calendar-verification.js";
 
 export async function registerBusinessRoutes(server: FastifyInstance, app: YiboApplication): Promise<void> {
+  // The owner dashboard only needs timing and outcome, never caller details.
+  server.get("/api/admin/recent-calls", { preHandler: createAdminGuard(app, "tenant_admin") }, async (_, reply) => {
+    const calls = await app.callHistory.listByTenant(app.tenantId, 5);
+    return reply.header("cache-control", "no-store").send({
+      calls: calls.map(({ createdAt, state }) => ({ createdAt, state })),
+    });
+  });
+
   server.get(
     "/api/admin/business-configuration",
     { preHandler: createAdminGuard(app, "tenant_admin") },

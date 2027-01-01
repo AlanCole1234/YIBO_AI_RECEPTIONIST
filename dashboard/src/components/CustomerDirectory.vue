@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { api, type Appointment, type Customer, type DirectoryCustomer, type DirectoryProfessional } from "../services/api";
 
-const props = defineProps<{ readOnly?: boolean; timezone?: string }>();
+const props = defineProps<{ picking?: boolean; readOnly?: boolean; timezone?: string }>();
 const emit = defineEmits<{ selected: [customer: Customer] }>();
 const customers = ref<DirectoryCustomer[]>([]); const professionals = ref<DirectoryProfessional[]>([]);
 const selected = ref<DirectoryCustomer>(); const history = ref<Appointment[]>([]);
@@ -19,7 +19,10 @@ async function load() { busy.value = true; error.value = ""; try {
   if (selected.value) selected.value = customers.value.find(({ id }) => id === selected.value?.id);
 } catch (caught) { error.value = caught instanceof Error ? caught.message : "Could not load the patient directory."; }
 finally { busy.value = false; } }
-async function choose(customer: DirectoryCustomer) { selected.value = customer; emit("selected", customer);
+async function choose(customer: DirectoryCustomer) {
+  emit("selected", customer);
+  if (props.picking) return;
+  selected.value = customer;
   history.value = (await api.customerHistory(customer.id)).appointments; }
 async function create() { if (props.readOnly) return; busy.value = true; error.value = ""; try {
   const created = await api.findOrCreateCustomer({ name: draft.value.name, phone: draft.value.phone,
@@ -35,7 +38,7 @@ onMounted(load);
 
 <template>
   <section class="directory">
-    <header class="directory-heading"><div><p class="eyebrow">Patient directory</p><h2>Everyone in one place</h2><p>Search the complete patient book, see each doctor’s patients and open appointment history.</p></div>
+    <header class="directory-heading"><div><p class="eyebrow">Patient directory</p><h2>{{ picking ? 'Choose a customer' : 'Everyone in one place' }}</h2><p v-if="picking">Select a name or add a new patient to return to your appointment.</p><p v-else>Search the complete patient book, see each doctor’s patients and open appointment history.</p></div>
       <div class="directory-totals"><strong>{{ customers.length }}</strong><span>patients</span><strong>{{ professionals.filter(item => item.active).length }}</strong><span>professionals</span></div></header>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <div class="directory-toolbar panel"><label class="search-field">Search patients<input v-model="search" placeholder="Name, phone or email"></label>

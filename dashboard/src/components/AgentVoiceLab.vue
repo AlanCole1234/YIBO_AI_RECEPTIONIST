@@ -151,8 +151,8 @@ function formatTokens(value: number): string {
   <section class="voice-lab voice-lab-v2" aria-labelledby="voice-lab-title">
     <div class="lab-copy">
       <div class="lab-kicker"><span></span> LIVE TEST</div>
-      <h2 id="voice-lab-title">Talk to your agent<br><em>before publishing it.</em></h2>
-      <p>Preview the saved agent settings through Voice Lab. Unsaved edits are not included. This is a browser voice test, not a phone call. Starting the microphone or sending a WAV uses OpenAI and may incur charges.</p>
+      <h2 id="voice-lab-title">Test your receptionist</h2>
+      <p>Try a conversation in your browser using saved settings. Use fictional details only. Starting the microphone or sending a WAV file may incur OpenAI charges.</p>
       <p v-if="previewBlocked" role="status">{{ previewBlocked }}</p>
       <p v-else>Saved model: {{ previewMetadata?.model }} · Voice: {{ previewMetadata?.voice }}</p>
       <div class="privacy"><span>Audio is not saved</span><span>Transcript is off</span><span class="cost">May use credits</span></div>
@@ -167,6 +167,7 @@ function formatTokens(value: number): string {
         <button :disabled="!sessionUsed" @click="lab.interrupt()">Interrupt YIBO</button>
         <button class="close" :disabled="!sessionUsed" @click="lab.finish()">End Voice Test</button>
       </div>
+      <details class="voice-details"><summary>Audio file &amp; usage details</summary>
       <label class="fixture"><input type="file" accept="audio/wav,.wav" :disabled="!canStart" @change="sendFixture"><i>↥</i><span><strong>Use a WAV phrase</strong><small>Replay exactly the same audio to compare configurations.</small></span></label>
       <section class="live-cost" aria-live="polite" aria-label="Estimated live session cost">
         <header>
@@ -185,6 +186,7 @@ function formatTokens(value: number): string {
           <a v-if="selectedPricing" :href="selectedPricing.sourceUrl" target="_blank" rel="noreferrer">{{ previewMetadata?.model }} rates · {{ selectedPricing.verifiedAt }}</a>
         </footer>
       </section>
+      </details>
     </div>
 
     <aside class="test-readiness" aria-label="Voice test readiness">
@@ -192,7 +194,7 @@ function formatTokens(value: number): string {
       <span :class="{ ready: aiSessionConnected }">{{ aiSessionConnected ? '✓' : '○' }} AI session {{ aiSessionConnected ? 'connected' : 'starts with the test' }}</span>
       <span :class="{ ready: calendarToolsAvailable }">{{ calendarToolsAvailable ? '✓' : '○' }} Calendar tools {{ calendarToolsAvailable ? 'available' : 'not available' }}</span>
       <span :class="{ ready: calendarStatus === 'connected' }">{{ calendarStatus === 'connected' ? '✓' : '○' }} Google Calendar {{ calendarStatus }}</span>
-      <span>◷ Clinic timezone: <strong>{{ clinicTimezone }}</strong></span>
+      <span>◷ Business time zone: <strong>{{ clinicTimezone }}</strong></span>
     </aside>
 
     <RecentActivity :entries="events" />

@@ -91,13 +91,14 @@ export function createAdminSession(
     },
     async logout(): Promise<void> {
       state.busy = true;
+      let failure = "";
       try {
         await client.logout();
-      } catch {
-        // Local access ends even if the already-expired server session cannot be revoked.
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 401)) failure = "LOGOUT_FAILED";
       } finally {
         state.busy = false;
-        becomeAnonymous();
+        becomeAnonymous(failure);
       }
     },
     can(required: AdminRole): boolean {

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, provide, nextTick, onMounted, onUnmounted, ref } from "vue";
+import OwnerDashboard from "./components/OwnerDashboard.vue";
+import YiboIcon from "./components/YiboIcon.vue";
+import { watch, computed, provide, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { api, ApiError, type Appointment, type Business, type Customer, type GoogleCalendarStatus, type Readiness } from "./services/api";
 import { createAdminSession } from "./services/admin-session";
 import { messages, type MessageKey } from "./i18n";
@@ -28,15 +30,24 @@ const previewVisible = ref(false);
 async function showVoicePreview(): Promise<void> {
   previewVisible.value = true;
   await nextTick();
-  document.getElementById("voice-lab-title")?.scrollIntoView({ behavior: "smooth" });
+  document.getElementById("voice-lab-title")?.closest("section")?.scrollIntoView({ block: "start" });
 }
 const business = ref<Business>();
 const apiOnline = ref(false);
-const googleCalendar = ref<GoogleCalendarStatus>({ configured: false, connected: false });
+const googleCalendar = ref<GoogleCalendarStatus>();
 const readiness = ref<Readiness>();
 const globalError = ref("");
 const busy = ref(false);
 const customer = ref<Customer>();
+const pickingCustomer = ref(false);
+watch(section, () => { pickingCustomer.value = false; });
+async function togglePicker(open: boolean, selected?: Customer) {
+  if (selected) customer.value = selected;
+  pickingCustomer.value = open;
+  await nextTick();
+  if (open) window.scrollTo(0, 0);
+  else document.querySelector(".availability-search .selection")?.scrollIntoView({ block: "center" });
+}
 const createdAppointment = ref<Appointment>();
 const settingsLocationId = ref("");
 leaveGuard.register({ dirty: () => false, busy: () => busy.value });
@@ -72,21 +83,29 @@ onMounted(async () => {
 
 onUnmounted(() => { adminSession.dispose(); window.removeEventListener("beforeunload", leaveGuard.beforeUnload); });
 
+let requestId = 0;
+watch(() => auth.phase, phase => {
+  if (phase === "authenticated") return;
+  requestId++;
+  section.value = "overview";
+  business.value = customer.value = createdAppointment.value = readiness.value = googleCalendar.value = undefined;
+  previewVisible.value = apiOnline.value = false;
+  settingsLocationId.value = globalError.value = "";
+}, { flush: "sync" });
+
 async function loadWorkspace(): Promise<void> {
-  try {
-    const [health, profile, calendarStatus, readinessStatus] = await Promise.all([
-      api.health(),
-      api.business(),
-      adminSession.can("tenant_admin") ? api.googleCalendarStatus() : Promise.resolve({ configured: false, connected: false }),
-      adminSession.can("tenant_admin") ? api.readiness() : Promise.resolve(undefined),
-    ]);
-    apiOnline.value = health.status === "ok";
-    business.value = profile;
-    googleCalendar.value = calendarStatus;
-    readiness.value = readinessStatus;
-  } catch (error) {
-    globalError.value = messageFor(error);
-  }
+  const request = ++requestId;
+  const admin = adminSession.can("tenant_admin");
+  globalError.value = "";
+  const [health, profile, calendar, status] = await Promise.allSettled([
+    api.health(), api.business(), admin ? api.googleCalendarStatus() : undefined, admin ? api.readiness() : undefined,
+  ]);
+  if (request !== requestId || auth.phase !== "authenticated") return;
+  apiOnline.value = health.status === "fulfilled" && health.value.status === "ok";
+  if (profile.status === "fulfilled") business.value = profile.value;
+  else globalError.value = "Business details could not be loaded. Please try again.";
+  googleCalendar.value = calendar.status === "fulfilled" ? calendar.value : undefined;
+  readiness.value = status.status === "fulfilled" ? status.value : undefined;
 }
 
 async function login(credentials: { email: string; password: string }): Promise<void> {
@@ -96,9 +115,6 @@ async function login(credentials: { email: string; password: string }): Promise<
 async function logout(): Promise<void> {
   if (!leaveGuard.allowLeave()) return;
   await adminSession.logout();
-  section.value = "overview";
-  business.value = undefined;
-  customer.value = undefined;
 }
 
 function canAccessSection(candidate: Section): boolean {
@@ -108,8 +124,15 @@ function canAccessSection(candidate: Section): boolean {
 function chooseSection(value: Section, locationId = ""): void {
   if (value === section.value || !canAccessSection(value) || !leaveGuard.allowLeave()) return;
   if (value === "settings") settingsLocationId.value = locationId;
+  previewVisible.value = false;
   section.value = value;
+  window.scrollTo(0, 0);
   globalError.value = "";
+}
+
+async function testReceptionist() {
+  chooseSection("agent");
+  if (section.value === "agent") await showVoicePreview();
 }
 
 async function connectGoogleCalendar(): Promise<void> {
@@ -126,7 +149,7 @@ function selectDirectoryCustomer(value: Customer): void { customer.value = value
 function availabilityBooked(value: Appointment): void { createdAppointment.value = value; section.value = "appointments"; }
 
 async function locationSettingsSaved(): Promise<void> {
-  await run(async () => { business.value = await api.business(); });
+  await loadWorkspace();
 }
 
 async function run(action: () => Promise<void>): Promise<void> {
@@ -140,31 +163,25 @@ function messageFor(error: unknown): string {
   return t("apiConnectionFailed");
 }
 
-function statusLabel(status: string): string {
-  if (status === "CONFIRMED") return "Confirmed";
-  if (status === "CANCELLED") return "Cancelled";
-  if (status === "FAILED") return "Failed";
-  return status === "PENDING_CONFIRMATION" ? "Pending confirmation" : status;
-}
 </script>
 
 <template>
   <main v-if="auth.phase === 'loading'" class="auth-shell" aria-live="polite">
-    <section class="auth-card auth-loading"><span class="brand-mark">Y</span><h1>Opening your workspace…</h1></section>
+    <section class="auth-card auth-loading"><span class="brand-mark"><YiboIcon name="logo"/></span><h1>Opening your workspace…</h1></section>
   </main>
-  <AdminLogin v-else-if="auth.phase === 'anonymous'" :busy="auth.busy" :error="auth.error" @submit="login" />
+  <AdminLogin v-else-if="auth.phase === 'anonymous'" :busy="auth.busy" :error="auth.error" @submit="login" @retry-logout="logout" />
   <div v-else class="shell">
     <aside class="sidebar">
-      <div class="brand"><span class="brand-mark">Y</span><div><strong>YIBO</strong><small>Your business, connected</small></div></div>
+      <div class="brand"><span class="brand-mark"><YiboIcon name="logo"/></span><div><strong>YIBO</strong></div></div>
       <nav aria-label="Main navigation">
         <button v-for="item in navItems"
           :key="item.id" :class="{ active: activeGroup.id === item.id }" :aria-current="activeGroup.id === item.id ? 'page' : undefined" @click="chooseGroup(item.id)">
-          <span class="nav-dot"></span>{{ item.label }}
+          <YiboIcon :name="item.id"/>{{ item.label }}
         </button>
       </nav>
       <div class="sidebar-account">
-        <div><strong>{{ adminSession.can('tenant_admin') ? 'Business owner' : 'Team member' }}</strong><small>{{ auth.principal?.roles[0]?.replaceAll('_', ' ') }}</small></div>
-        <button type="button" :disabled="auth.busy" @click="logout">Sign out</button>
+        <div><strong>{{ adminSession.can('tenant_admin') ? 'Business workspace' : 'Team workspace' }}</strong><small>{{ business?.name }}</small></div>
+        <button type="button" :disabled="auth.busy" @click="logout"><YiboIcon name="exit"/> Sign out</button>
       </div>
       <div class="sidebar-status"><span :class="['status-dot', { online: apiOnline }]"></span>{{ apiOnline ? 'Workspace online' : 'Connection unavailable' }}</div>
     </aside>
@@ -174,37 +191,19 @@ function statusLabel(status: string): string {
         <button v-for="candidate in subnav" :key="candidate" :class="{ active: section === candidate }" :aria-current="section === candidate ? 'page' : undefined" @click="chooseSection(candidate)">{{ sectionLabels[candidate] }}</button>
         <button v-if="activeGroup.id === 'settings' && adminSession.can('tenant_admin')" :class="{ active: section === 'advanced' }" @click="chooseSection('advanced')">Advanced Settings</button>
       </nav>
-      <header v-if="['appointments', 'availability', 'catalog', 'calendars'].includes(section)"><div><p class="eyebrow">Your workspace</p><h1>{{ business?.name ?? 'YIBO Demo Clinic' }}</h1></div><span v-if="['catalog', 'calendars'].includes(section)" class="timezone">{{ business?.timezone ?? 'America/Denver' }}</span></header>
-      <p v-if="globalError" class="alert" role="alert">{{ globalError }}</p>
+      <header v-if="['appointments', 'availability'].includes(section)"><div><p class="eyebrow">Your workspace</p><h1>{{ business?.name ?? 'Your business' }}</h1></div></header>
+      <div v-if="section !== 'overview' && adminSession.can('tenant_admin') && !readiness?.ready && ['settings','catalog','agent','calendars'].includes(section)" class="setup-return">
+        <button type="button" @click="chooseSection('overview')">← Back to setup checklist</button>
+      </div>
+      <p v-if="globalError" class="alert" role="alert">{{ globalError }} <button v-if="!business" @click="loadWorkspace">Retry</button></p>
 
       <section v-if="section === 'office'" class="view office-view"><OfficeWorkspace :read-only="readOnly" /></section>
 
-      <section v-else-if="section === 'overview'" class="view home-view">
-        <div class="home-intro">
-          <div><p class="eyebrow">Your workspace</p><h1>{{ business?.name ?? 'YIBO Demo Clinic' }}</h1><p>Your appointments and receptionist, all in one place.</p></div>
-          <div class="home-actions"><button class="primary" v-if="!readOnly" @click="chooseSection('availability')">Book appointment</button><button @click="chooseSection('office')">View calendar</button><span :class="['pill', { success: readiness?.ready }]">{{ readiness?.ready ? t('systemReady') : 'Setup required' }}</span><button v-if="adminSession.can('tenant_admin')" @click="chooseSection('agent')">Test receptionist <span aria-hidden="true">→</span></button></div>
-        </div>
-        <div class="home-dashboard">
-          <section class="home-snapshot" aria-labelledby="home-status-title">
-            <div class="home-snapshot-heading"><div><p class="eyebrow">{{ t('overview') }}</p><h2 id="home-status-title">{{ t('operationalConfiguration') }}</h2></div><span class="timezone">{{ business?.timezone ?? 'America/Denver' }}</span></div>
-            <div class="home-metrics">
-              <article><span>{{ t('services') }}</span><strong>{{ business?.services.length ?? '—' }}</strong><small>{{ t('configured') }}</small></article>
-              <article><span>{{ t('professionals') }}</span><strong>{{ business?.employees.length ?? '—' }}</strong><small>{{ t('active') }}</small></article>
-              <article><span>{{ t('timezone') }}</span><strong class="metric-text">{{ business?.timezone ?? '—' }}</strong><small>Business time</small></article>
-            </div>
-          </section>
-          <article class="home-calendar">
-            <div class="calendar-mark" aria-hidden="true"><span></span><b>31</b></div>
-            <div><p class="eyebrow">Google Calendar</p><h3>{{ googleCalendar.connected ? 'Connected' : googleCalendar.configured ? t('calendarSetup') : t('calendarMissing') }}</h3><p v-if="googleCalendar.connected">{{ t('calendarReadyHelp') }}</p><p v-else-if="googleCalendar.configured">{{ t('calendarSetupHelp') }}</p><p v-else>Connect your calendar in Settings to start taking appointments.</p></div>
-            <span v-if="googleCalendar.connected" class="pill success">Connected</span><button v-else-if="googleCalendar.configured" class="primary" :disabled="busy" @click="connectGoogleCalendar">Reconnect Google Calendar</button><span v-else class="pill">{{ t('notConfigured') }}</span>
-          </article>
-
-        </div>
-        <div class="two-column home-details">
-          <article class="panel"><h3>{{ t('availableServices') }}</h3><div v-for="service in business?.services" :key="service.id" class="list-row"><div><strong>{{ service.name }}</strong></div><span>{{ service.durationMinutes }} min</span></div></article>
-          <article class="panel"><h3>{{ t('businessHours') }}</h3><div v-for="hours in business?.openingHours" :key="hours.dayOfWeek" class="list-row"><strong>{{ copy.days[hours.dayOfWeek] }}</strong><span>{{ hours.startTime }} — {{ hours.endTime }}</span></div></article>
-        </div>
-      </section>
+      <template v-else-if="section === 'overview'">
+        <OwnerDashboard v-if="business" :business="business" :admin="adminSession.can('tenant_admin')" :read-only="readOnly"
+          :readiness="readiness" :calendar="googleCalendar" @go="chooseSection" @preview="testReceptionist" @refresh="loadWorkspace" />
+        <p v-else-if="!globalError" role="status">Loading your dashboard…</p>
+      </template>
 
       <section v-else-if="section === 'agent' || section === 'advanced'" class="view agent-view">
         <AgentVoiceLab v-if="previewVisible" :expected-tenant-id="auth.principal?.tenantId" />
@@ -217,7 +216,11 @@ function statusLabel(status: string): string {
       </section>
 
       <section v-else-if="section === 'availability'" class="view">
-        <AvailabilitySearch :customer="customer" :read-only="readOnly" :can-manage-settings="adminSession.can('tenant_admin')" @booked="availabilityBooked" @customer-needed="chooseSection('customers')" @settings="locationId => chooseSection('settings', locationId)" />
+        <template v-if="pickingCustomer">
+          <button type="button" class="primary" @click="togglePicker(false)">Back to appointment</button>
+          <CustomerDirectory picking :timezone="business?.timezone" @selected="togglePicker(false, $event)" />
+        </template>
+        <AvailabilitySearch v-show="!pickingCustomer" :customer="customer" :read-only="readOnly" :can-manage-settings="adminSession.can('tenant_admin')" @booked="availabilityBooked" @customer-needed="togglePicker(true)" @settings="locationId => chooseSection('settings', locationId)" />
       </section>
 
       <section v-else-if="section === 'team-availability'" class="view">
@@ -229,6 +232,14 @@ function statusLabel(status: string): string {
       </section>
 
       <section v-else-if="section === 'calendars'" class="view">
+        <div class="owner-card connect-card">
+          <h2>Google Calendar</h2>
+          <p v-if="!googleCalendar">Connection status unavailable. <button @click="loadWorkspace">Retry</button></p>
+          <p v-else-if="googleCalendar.connected">Google account connected. Check which calendar receives appointments below.</p>
+          <p v-else-if="googleCalendar.configured">Sign in with the Google account that manages your appointment calendar.</p>
+          <p v-else>Google connection is unavailable in this workspace. Ask your YIBO administrator to enable it.</p>
+          <button v-if="googleCalendar?.configured" class="primary" :disabled="busy" @click="connectGoogleCalendar">{{ googleCalendar.connected ? 'Reconnect Google Calendar' : 'Connect Google Calendar' }}</button>
+        </div>
         <CalendarSettings @saved="locationSettingsSaved" />
       </section>
 

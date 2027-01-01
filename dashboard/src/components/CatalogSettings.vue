@@ -56,14 +56,14 @@ onMounted(load);
 
 <template>
   <section class="catalog-settings" aria-labelledby="catalog-title">
-    <h2 id="catalog-title">Services, prices & professionals</h2>
-    <p>Catalog entries are shared across locations. Prices, service offerings and professional schedules belong to each location.</p>
+    <h2 id="catalog-title">Services & team</h2>
+    <p>Add your services and team here. Choose a location to set prices and working hours.</p>
     <p v-if="state.error" role="alert">{{ state.error }}</p>
-    <p v-if="state.saved" role="status">Catalog settings saved.</p>
+    <p v-if="state.saved" role="status">Changes saved.</p>
     <button v-if="!state.document || state.conflict" :disabled="state.busy" type="button" @click="load">{{ state.conflict ? 'Discard draft and load latest settings' : 'Retry loading' }}</button>
     <template v-if="configuration">
       <fieldset :disabled="state.busy || Boolean(draft) || state.conflict">
-        <legend>Catalogs · version {{ state.document?.version }}</legend>
+        <legend>Services by location</legend>
         <label>Location for offerings and schedules<select v-model="locationId"><option v-for="item in configuration.locations" :key="item.id" :value="item.id">{{ item.name }}{{ item.active ? '' : ' (inactive)' }}</option></select></label>
         <p>Default display currency: {{ displayCurrency(configuration) }} <button type="button" @click="draft = { kind: 'currency', value: displayCurrency(configuration) }">Edit currency</button></p>
         <h3>Services</h3><button type="button" @click="openService()">Add service</button>

@@ -5,3 +5,4 @@ import "./theme.css";
 import "./clean-theme.css";
 
 createApp(App).mount("#app");
+import "./owner.css";

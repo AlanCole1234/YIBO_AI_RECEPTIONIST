@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createAdminSession, type AdminSessionClient } from "../../dashboard/src/services/admin-session.js";
-import { ApiError, type AdminPrincipal } from "../../dashboard/src/services/api.js";
+import { api, ApiError, type AdminPrincipal } from "../../dashboard/src/services/api.js";
 
 const now = Date.parse("2026-09-14T12:00:00.000Z");
 
@@ -32,6 +32,19 @@ function fixture(me = vi.fn(async () => ({ principal: principal() }))) {
 }
 
 describe("dashboard admin session", () => {
+  it("sends valid JSON when revoking the dashboard cookie", async () => {
+    const fetchMock = vi.fn(async () => Response.json({ loggedOut: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await api.logout();
+      expect(fetchMock).toHaveBeenCalledWith("/api/auth/logout", expect.objectContaining({
+        method: "POST", credentials: "same-origin", body: "{}",
+      }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("restores the HttpOnly-cookie session and enforces role-aware views", async () => {
     const { session } = fixture();
 
@@ -64,6 +77,8 @@ describe("dashboard admin session", () => {
     vi.mocked(client.me).mockResolvedValueOnce({ principal: principal() });
     await session.restore();
     vi.mocked(client.logout).mockRejectedValueOnce(new Error("network down"));
+    await session.logout();
+    expect(session.state).toMatchObject({ phase: "anonymous", error: "LOGOUT_FAILED", busy: false });
     await session.logout();
     expect(session.state).toMatchObject({ phase: "anonymous", error: "", busy: false });
   });

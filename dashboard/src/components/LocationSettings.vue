@@ -57,20 +57,21 @@ onMounted(load);
   <section class="location-settings" aria-labelledby="locations-title">
     <header class="settings-intro"><div><p class="eyebrow">Business settings</p><h2 id="locations-title">Your business</h2><p>Set your business details, time zone, and opening hours.</p></div><span>Changes apply to new conversations and availability checks</span></header>
     <p v-if="state.error" role="alert">{{ state.error }}</p>
-    <p v-if="state.saved" role="status">Location settings saved.</p>
-    <button v-if="!state.draft || state.conflict" type="button" :disabled="state.busy" @click="load">{{ state.conflict ? 'Discard draft and load latest settings' : 'Retry loading' }}</button>
+
+    <button v-if="(!state.draft && !state.busy) || state.conflict" type="button" :disabled="state.busy" @click="load">{{ state.conflict ? 'Discard draft and load latest settings' : 'Retry loading' }}</button>
     <form v-if="state.draft" @submit.prevent="save" @input="state.saved = false" @change="state.saved = false">
       <fieldset class="settings-shell" :disabled="state.busy">
         <legend>Business settings</legend>
+        <label class="business-name">Business name<input v-model.trim="state.draft.name" required pattern=".*\S.*" autocomplete="organization" /></label>
         <div class="location-toolbar"><label>Location<select v-model="selectedId"><option v-for="item in state.draft.locations" :key="item.id" :value="item.id">{{ item.name }}{{ item.active ? '' : ' (inactive)' }}</option></select></label>
-        <button type="button" @click="addLocation">Add inactive location</button></div>
-        <p class="help">A new location copies service offerings and booking policies, but starts with no phone numbers, professionals or calendar mapping. AI rules inherit business settings. Set up those assignments before activating it.</p>
+        <button type="button" @click="addLocation">Add location</button></div>
+        <p v-if="location && !location.active" class="help">A new location copies service offerings and booking policies, but starts with no phone numbers, professionals or calendar mapping. AI rules inherit business settings. Set up those assignments before activating it.</p>
         <template v-if="location">
           <div class="fields identity-fields">
-            <label>Name<input v-model="location.name" required></label>
+            <label>Location name<input v-model="location.name" required></label>
             <label class="check"><input v-model="location.active" type="checkbox">Active</label>
             <TimezoneSelect v-model="location.timezone" />
-            <label>Locale<input v-model="location.locale" required placeholder="en-US"></label>
+            <label>Language<select v-model="location.locale" required><option value="en-US">English (US)</option><option value="es-MX">Spanish (Mexico)</option><option v-if="!['en-US','es-MX'].includes(location.locale)" :value="location.locale">{{ location.locale }}</option></select></label>
             <label v-for="field in addressFields" :key="field.key">{{ field.label }}<input v-model="location.address[field.key]" :required="field.required" :maxlength="field.key === 'countryCode' ? 2 : undefined"></label>
           </div>
           <h3>Phone numbers</h3>
@@ -98,13 +99,14 @@ onMounted(load);
             <button type="button" :aria-label="`Remove closure ${index + 1}`" @click="location.closures.splice(index, 1)">Remove closure</button>
           </div>
           <button type="button" @click="addClosure">Add closure</button>
+          <details class="advanced business-advanced" @invalid.capture="($event.currentTarget as HTMLDetailsElement).open = true"><summary>Advanced Settings</summary>
           <h3>Booking policies</h3>
           <div class="fields">
             <label>Default service<select v-model="location.policies.defaultServiceId" required><option v-for="assignment in location.services.filter(item => item.active)" :key="assignment.serviceId" :value="assignment.serviceId">{{ state.draft.services.find(service => service.id === assignment.serviceId)?.name ?? assignment.serviceId }}</option></select></label>
             <label>Slot interval (minutes)<select v-model.number="location.policies.slotIncrementMinutes"><option v-for="minutes in [5, 10, 15, 20, 30, 45, 60]" :key="minutes" :value="minutes">{{ minutes }}</option></select></label>
             <label v-for="field in policyFields" :key="field.key">{{ field.label }}<input v-model.number="location.policies[field.key]" type="number" :min="field.min" step="1" required></label>
           </div>
-          <details class="advanced business-advanced"><summary>Advanced Settings</summary>
+
           <h3>Availability suggestions</h3>
           <p class="help">Keep the requested period first. When it has few or no options, optionally offer verified alternatives after that period. These settings apply to availability searches and the agent at this location.</p>
           <label class="check"><input type="checkbox" :checked="suggestions.enabled" @change="changeSuggestions({ enabled: ($event.target as HTMLInputElement).checked })">Offer alternatives outside the requested period</label>
@@ -143,7 +145,8 @@ onMounted(load);
           </div>
           </details>
         </template>
-        <button class="primary save" :disabled="!editor.canSave.value">{{ state.busy ? 'Saving…' : 'Save location settings' }}</button>
+        <div class="settings-save"><span v-if="state.saved" role="status">Changes saved</span>
+        <button class="primary save" :disabled="!editor.canSave.value">{{ state.busy ? 'Saving…' : 'Save changes' }}</button></div>
       </fieldset>
     </form>
   </section>

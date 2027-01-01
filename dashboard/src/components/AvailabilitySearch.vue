@@ -76,7 +76,7 @@ onBeforeUnmount(search.dispose);
       <h3>Selected appointment</h3><p v-if="state.selected.outsideRequestedRange"><strong>This option is outside your requested period.</strong></p>
       <p>{{ service?.name }} at {{ location?.name }} with {{ professional(state.selected) }}</p><p>{{ time(state.selected.startAt) }} — {{ time(state.selected.endAt) }}</p>
       <p v-if="readOnly">Your role allows viewing availability only.</p>
-      <template v-else-if="customer"><p>For {{ customer.name || 'Selected customer' }} · {{ customer.phone }}</p><p>The time is rechecked when you book. Selecting it does not reserve it.</p><button class="primary" :disabled="state.booking" @click="book">Book selected appointment</button></template>
+      <template v-else-if="customer"><p>For {{ customer.name || 'Selected customer' }} · {{ customer.phone }}</p><button type="button" @click="emit('customerNeeded')">Change customer</button><p>The time is rechecked when you book. Selecting it does not reserve it.</p><button class="primary" :disabled="state.booking" @click="book">Book selected appointment</button></template>
       <template v-else><p>Select or create a customer before booking.</p><button type="button" @click="emit('customerNeeded')">Choose customer</button></template>
     </section>
   </section>

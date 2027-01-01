@@ -225,11 +225,11 @@ function errorMessage(caught: unknown): string {
     <div class="config-intro">
       <div>
         <p class="config-kicker">AI RECEPTIONIST</p>
-        <h2 id="agent-config-title">Fine-tune how YIBO talks.</h2>
-        <p>Listen first, change one thing, then test again. Settings are saved for this business and apply to the next conversation.</p>
+        <h2 id="agent-config-title">{{ advanced ? 'Advanced settings' : 'Your AI receptionist' }}</h2>
+        <p>Choose a greeting and voice. Save your changes before testing.</p>
       </div>
       <div :class="['connection-chip', { ready: apiKeyConfigured }]">
-        <i></i>{{ apiKeyConfigured ? "API ready" : "API key needed" }}
+        <i></i>{{ apiKeyConfigured ? "Voice configured" : "Voice setup needed" }}
       </div>
     </div>
 
@@ -250,6 +250,15 @@ function errorMessage(caught: unknown): string {
           <section v-if="step === 'identity'" class="step-panel">
             <div class="step-heading"><span>01</span><div><h3>Conversation personality</h3><p>Choose how your receptionist sounds to callers.</p></div></div>
             <div class="field-grid">
+              <template v-if="!advanced">
+                <label>Who speaks first?<select :value="configuration.behavior.greeting.mode" @change="changeGreetingMode">
+                  <option value="wait_for_caller">Wait for the caller</option>
+                  <option value="automatic">YIBO greets the caller</option>
+                </select></label>
+                <label v-if="configuration.behavior.greeting.mode === 'automatic'" class="owner-greeting">Greeting
+                  <input v-model="configuration.behavior.greeting.message" required maxlength="500" />
+                </label>
+              </template>
               <label v-if="props.advanced">Conversation model<select v-model="configuration.conversation.model" @change="selectModel"><option v-for="model in models" :key="model.id" :value="model.id">{{ model.label }} — {{ model.badge }}</option></select><small>{{ selectedCapability?.description }}</small><em v-if="fieldErrors.model" class="field-error">{{ fieldErrors.model }}</em></label>
               <label>YIBO voice<select v-model="configuration.audio.voice"><option v-for="voice in voices" :key="voice" :value="voice">{{ voice[0]?.toUpperCase() }}{{ voice.slice(1) }}</option></select><small>Only voices supported by this model are shown.</small><em v-if="fieldErrors.voice" class="field-error">{{ fieldErrors.voice }}</em></label>
               <label>Language and region<select v-model="configuration.identity.locale"><option v-for="candidate in locales" :key="candidate[0]" :value="candidate[0]">{{ candidate[1] }}</option></select><small>Adjusts pronunciation, vocabulary, dates, and times.</small></label>
@@ -297,13 +306,13 @@ function errorMessage(caught: unknown): string {
           </section>
 
           <section v-else-if="step === 'abilities'" class="step-panel">
-            <div class="step-heading"><span>04</span><div><h3>Business rules</h3><p>Choose what YIBO may tell callers and do for them. Saved rules apply to new conversations at every location.</p></div></div>
+            <div class="step-heading"><span>{{ advanced ? "04" : "02" }}</span><div><h3>Business rules</h3><p>Choose what YIBO may tell callers and do for them. Saved rules apply to new conversations at every location.</p></div></div>
             <div class="field-grid business-rules">
               <label class="policy-card"><span class="check-row"><input v-model="configuration.behavior.allowPriceDisclosure" type="checkbox">Tell callers service prices</span><small>When off, YIBO refers pricing questions to staff. Prices stay visible to your office and remain on appointments.</small></label>
               <label v-for="rule in appointmentRules" :key="rule.tool" class="policy-card"><span class="check-row"><input type="checkbox" :checked="configuration.enabledTools.includes(rule.tool)" @change="toggleTool(rule.tool)">{{ rule.label }}</span><small>Phone: {{ channelAllows(rule.tool, 'phone') ? 'allowed' : 'blocked' }} · Voice Lab: {{ channelAllows(rule.tool, 'voice_lab') ? 'allowed' : 'blocked' }}</small></label>
             </div>
-            <p class="security-note">Locations can add restrictions in Settings → Locations → AI rules. A location cannot re-enable an action blocked here or by its channel. Booking still requires verified availability and caller agreement.</p>
-            <p>For language and options per offer, use <button type="button" @click="selectStep('identity')">Identity</button>. For phone readback, use <button type="button" @click="selectStep('silence')">Silence</button>. Alternatives outside a requested time are controlled in Settings → Locations → Availability suggestions.</p>
+            <p class="security-note">Locations can add restrictions in Settings → Business → Advanced Settings. A location cannot re-enable an action blocked here or by its channel. Booking still requires verified availability and caller agreement.</p>
+            <p v-if="advanced">For language and options per offer, use <button type="button" @click="selectStep('identity')">Identity</button>. For phone readback, use <button type="button" @click="selectStep('silence')">Silence</button>. Alternatives outside a requested time are controlled in Settings → Locations → Availability suggestions.</p>
             <h4>Other capabilities</h4>
             <div class="tool-grid"><button v-for="tool in otherTools" :key="tool.name" type="button" :aria-pressed="configuration.enabledTools.includes(tool.name)" :class="{ enabled: configuration.enabledTools.includes(tool.name) }" @click="toggleTool(tool.name)"><i>{{ tool.icon || '•' }}</i><span><small>{{ tool.kind === 'consult' ? 'Read only' : tool.kind === 'mutate' ? 'Changes data' : 'External action' }}</small><strong>{{ tool.title || tool.name }}</strong><p>{{ tool.help || tool.description }}</p></span><b></b></button></div>
           </section>
@@ -341,7 +350,8 @@ function errorMessage(caught: unknown): string {
         <aside class="agent-preview">
           <small>PREVIEW</small><div class="voice-orb"><i></i><i></i><i></i><i></i><i></i></div>
           <h3>{{ advanced ? (selectedCapability?.label ?? configuration.conversation.model) : 'Your receptionist' }}</h3><p>Voice <strong>{{ configuration.audio.voice }}</strong> · {{ configuration.identity.locale }}</p>
-          <blockquote>“{{ configuration.identity.locale.startsWith('en') ? "Hello, I'm YIBO. How can I help?" : 'Hola, soy YIBO. ¿En qué puedo ayudarte?' }}”</blockquote>
+          <blockquote v-if="configuration.behavior.greeting.mode === 'automatic'">“{{ configuration.behavior.greeting.message }}”</blockquote>
+          <blockquote v-else>YIBO waits for the caller to speak first.</blockquote>
           <button type="button" class="preview-button" @click="emit('preview')">Test receptionist</button>
           <small class="preview-note">Uses the real OpenAI voice and may incur API charges. Save your edits first; this preview uses saved settings, not unsaved changes. Audio starts only when you start the Voice Test.</small>
           <dl v-if="advanced"><div><dt>Response</dt><dd>{{ configuration.conversation.maxOutputTokens }} max tokens</dd></div><div><dt>Capabilities</dt><dd>{{ activeToolCount }} active</dd></div><div><dt>Protection</dt><dd>Trusted context</dd></div></dl>
@@ -350,7 +360,7 @@ function errorMessage(caught: unknown): string {
 
       <p v-if="error" class="config-error" role="alert">{{ error }}</p>
       <button v-if="conflict" type="button" @click="load">Discard draft and reload latest settings</button>
-      <footer class="config-actions"><div><strong>{{ saved ? 'Settings saved' : hasFieldErrors ? 'Review highlighted fields' : 'Applies to the next conversation' }}</strong><small>The active runtime does not change in the middle of a call.</small></div><button type="button" class="restore" @click="restoreRecommended">Restore recommended</button><button class="save" :disabled="saving || hasFieldErrors || conflict">{{ saving ? 'Saving…' : 'Save settings' }}</button></footer>
+      <footer class="config-actions"><div><strong>{{ saved ? 'Settings saved' : hasFieldErrors ? 'Review highlighted fields' : 'Applies to the next conversation' }}</strong><small>Calls already in progress will continue as before.</small></div><button v-if="advanced" type="button" class="restore" @click="restoreRecommended">Restore recommended</button><button class="save" :disabled="saving || hasFieldErrors || conflict">{{ saving ? 'Saving…' : 'Save settings' }}</button></footer>
       </fieldset>
     </form>
   </section>
