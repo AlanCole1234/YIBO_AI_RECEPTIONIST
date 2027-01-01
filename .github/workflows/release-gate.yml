@@ -26,6 +26,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.13.0
+      - name: Match the service Node path on the temporary Linux runner
+        run: |
+          if [ ! -e /usr/bin/node ]; then
+            sudo ln -s "$(command -v node)" /usr/bin/node
+          fi
+          /usr/bin/node --version
       - run: pnpm install --frozen-lockfile
       - run: sh deploy/aws/phone-beta/verify-units.sh
       - run: pnpm typecheck
