@@ -18,6 +18,10 @@ export async function registerReadinessRoutes(server: FastifyInstance, app: Yibo
       if (!location.calledNumbers.length) issues.push("No phone number mapping");
       if (!location.services.some(({ active }) => active)) issues.push("No active services");
       if (!location.professionals.some(({ active }) => active)) issues.push("No active professionals");
+      if (location.services.some(service => service.active && !location.professionals.some(person =>
+        person.active && person.serviceIds.includes(service.serviceId)))) {
+        issues.push("Assign each active service to a professional");
+      }
       const effectiveRoutes = location.professionals.filter(({ active }) => active)
         .map(({ calendarId }) => calendarId?.trim() || location.defaultCalendarId?.trim());
       const effectiveCalendarIds = [...new Set(effectiveRoutes.filter((id): id is string => Boolean(id)))];

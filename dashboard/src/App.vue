@@ -78,7 +78,7 @@ const t = (key: MessageKey): string => copy.value[key];
 onMounted(async () => {
   window.addEventListener("beforeunload", leaveGuard.beforeUnload);
   await adminSession.restore();
-  if (auth.phase === "authenticated") await loadWorkspace();
+  if (auth.phase === "authenticated") await openWorkspace();
 });
 
 onUnmounted(() => { adminSession.dispose(); window.removeEventListener("beforeunload", leaveGuard.beforeUnload); });
@@ -108,8 +108,23 @@ async function loadWorkspace(): Promise<void> {
   readiness.value = status.status === "fulfilled" ? status.value : undefined;
 }
 
+async function openWorkspace() {
+  const url = new URL(window.location.href);
+  const outcome = url.searchParams.get("calendar");
+  const returned = outcome === "connected" || outcome === "failed";
+  if (returned) {
+    url.searchParams.delete("calendar");
+    window.history.replaceState(window.history.state, "", url);
+    if (adminSession.can("tenant_admin")) chooseSection("calendars");
+  }
+  await loadWorkspace();
+  if (returned && section.value === "calendars" && (outcome === "failed" || !googleCalendar.value?.connected)) {
+    globalError.value = "YIBO couldn’t verify the Google connection. Check the account and try again.";
+  }
+}
+
 async function login(credentials: { email: string; password: string }): Promise<void> {
-  if (await adminSession.login(credentials)) await loadWorkspace();
+  if (await adminSession.login(credentials)) await openWorkspace();
 }
 
 async function logout(): Promise<void> {
@@ -147,6 +162,12 @@ async function connectGoogleCalendar(): Promise<void> {
 
 function selectDirectoryCustomer(value: Customer): void { customer.value = value; }
 function availabilityBooked(value: Appointment): void { createdAppointment.value = value; section.value = "appointments"; }
+
+async function businessStarted() {
+  await nextTick();
+  chooseSection("overview");
+  await loadWorkspace();
+}
 
 async function locationSettingsSaved(): Promise<void> {
   await loadWorkspace();
@@ -235,7 +256,7 @@ function messageFor(error: unknown): string {
         <div class="owner-card connect-card">
           <h2>Google Calendar</h2>
           <p v-if="!googleCalendar">Connection status unavailable. <button @click="loadWorkspace">Retry</button></p>
-          <p v-else-if="googleCalendar.connected">Google account connected. Check which calendar receives appointments below.</p>
+          <p v-else-if="googleCalendar.connected">Google account connected. Choose where to save appointments below.</p>
           <p v-else-if="googleCalendar.configured">Sign in with the Google account that manages your appointment calendar.</p>
           <p v-else>Google connection is unavailable in this workspace. Ask your YIBO administrator to enable it.</p>
           <button v-if="googleCalendar?.configured" class="primary" :disabled="busy" @click="connectGoogleCalendar">{{ googleCalendar.connected ? 'Reconnect Google Calendar' : 'Connect Google Calendar' }}</button>
@@ -248,7 +269,7 @@ function messageFor(error: unknown): string {
       </section>
 
       <section v-else-if="section === 'settings'" class="view">
-        <LocationSettings :initial-location-id="settingsLocationId" @saved="locationSettingsSaved" />
+        <LocationSettings @started="businessStarted" :initial-location-id="settingsLocationId" @saved="locationSettingsSaved" />
       </section>
     </main>
   </div>

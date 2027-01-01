@@ -4,8 +4,11 @@ import { resolve, extname, sep } from "node:path";
 import { buildApplication } from "../src/bootstrap/index.js";
 import { createApiServer } from "../src/api/index.js";
 import { DEVELOPMENT_US_BUSINESS } from "../src/app/development-fixtures.js";
-const port = 5185;
-const app = buildApplication({ tenantId: DEVELOPMENT_US_BUSINESS.tenantId, businesses: [DEVELOPMENT_US_BUSINESS],
+import { firstBusiness } from "../src/app/onboarding-fixture.js";
+const onboarding = process.argv.includes("--onboarding");
+const business = onboarding ? firstBusiness : DEVELOPMENT_US_BUSINESS;
+const port = onboarding ? 5186 : 5185;
+const app = buildApplication({ tenantId: business.tenantId, businesses: [business],
   environment: { YIBO_RUNTIME: "in-memory", YIBO_DASHBOARD_ORIGIN: `http://127.0.0.1:${port}` } });
 await app.adminAuth.credentials.create({ tenantId: app.tenantId, email: "review@yibo.test", password: "LocalReviewOnly!2026", roles: ["tenant_admin"] });
 const server = await createApiServer(app);
@@ -18,5 +21,5 @@ server.get<{ Params: { '*': string } }>("/assets/*", async (req, reply) => {
   try { return reply.type(type).send(await readFile(path)); } catch { return reply.code(404).send(); }
 });
 await server.listen({ host: "127.0.0.1", port });
-console.log("Isolated YIBO review: http://127.0.0.1:5185 — synthetic data only");
+console.log(`Isolated YIBO review: http://127.0.0.1:${port} — synthetic data only`);
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { void server.close(); });

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import FirstBusiness from "./FirstBusiness.vue";
+import { starterForm } from "../services/first-business";
+import type { EditableBusinessConfiguration } from "../../../src/modules/business/index.js";
 import TimezoneSelect from "./TimezoneSelect.vue";
 import { useUnsavedChanges } from "../services/unsaved-changes";
 import { computed, onMounted, ref } from "vue";
@@ -7,10 +10,15 @@ import { DEFAULT_AVAILABILITY_SUGGESTIONS, type AvailabilitySuggestionsPolicy } 
 import LocationAgentRules from "./LocationAgentRules.vue";
 
 const props = defineProps<{ initialLocationId?: string }>();
-const emit = defineEmits<{ saved: [] }>();
+const emit = defineEmits<{ saved: []; started: [] }>();
 const editor = createLocationEditor();
 const { state } = editor;
 useUnsavedChanges(() => editor.dirty.value, () => state.busy);
+const manual = ref(false);
+const starter = computed(() => !manual.value && state.draft && starterForm(state.draft));
+async function start(config: EditableBusinessConfiguration) {
+  if (await editor.save(config)) emit("started");
+}
 const selectedId = ref(props.initialLocationId ?? "");
 const location = computed(() => state.draft?.locations.find(({ id }) => id === selectedId.value));
 const suggestions = computed(() => location.value?.policies.availabilitySuggestions ?? DEFAULT_AVAILABILITY_SUGGESTIONS);
@@ -54,7 +62,9 @@ onMounted(load);
 </script>
 
 <template>
-  <section class="location-settings" aria-labelledby="locations-title">
+  <FirstBusiness v-if="starter && state.draft" :key="state.version" :config="state.draft" :busy="state.busy"
+    :error="state.error" :conflict="state.conflict" @manual="manual = true" @reload="load" @save="start" />
+  <section v-else class="location-settings" aria-labelledby="locations-title">
     <header class="settings-intro"><div><p class="eyebrow">Business settings</p><h2 id="locations-title">Your business</h2><p>Set your business details, time zone, and opening hours.</p></div><span>Changes apply to new conversations and availability checks</span></header>
     <p v-if="state.error" role="alert">{{ state.error }}</p>
 

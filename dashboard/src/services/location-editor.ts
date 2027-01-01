@@ -35,12 +35,12 @@ export function createLocationEditor(client = api) {
     catch { state.error = "Unable to load location settings. Check your access and try again."; }
     finally { state.busy = false; }
   }
-  async function save() {
-    if (!state.draft || state.busy || state.conflict) return false;
+  async function save(candidate = state.draft) {
+    if (!candidate || state.busy || state.conflict) return false;
     state.busy = true; state.error = ""; state.saved = false;
     try {
       // Snapshot the form; preserve untouched catalogs, assignments and routing.
-      accept(await client.updateBusinessConfiguration(JSON.parse(JSON.stringify(state.draft)), state.version));
+      accept(await client.updateBusinessConfiguration(JSON.parse(JSON.stringify(candidate)), state.version));
       state.saved = true;
       return true;
     } catch (error) {

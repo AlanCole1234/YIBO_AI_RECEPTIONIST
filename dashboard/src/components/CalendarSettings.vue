@@ -48,7 +48,7 @@ onMounted(() => editor.load());
         <legend>{{ state.draft.professionalId ? 'Professional calendar override' : 'Location default calendar' }}</legend>
         <label>Google Calendar ID<input v-model="state.draft.calendarId" autocomplete="off" spellcheck="false"></label>
         <p>{{ state.draft.professionalId ? 'Leave blank to remove this override and use the location default.' : 'Leave blank to remove the location default. Professionals without overrides will have no configured calendar.' }}</p>
-        <p>Use the calendar ID from Google Calendar settings. New mappings must pass the server’s access check before saving.</p>
+        <p>In Google Calendar on a computer, open Settings, select your calendar and choose Integrate calendar. Copy the Calendar ID here. YIBO checks access before saving.</p>
         <div class="actions"><button :disabled="state.conflict">{{ state.busy ? 'Saving…' : 'Save calendar' }}</button><button type="button" @click="state.draft = undefined; state.error = ''">Discard draft</button></div>
       </fieldset>
     </form>

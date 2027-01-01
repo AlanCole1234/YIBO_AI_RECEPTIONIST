@@ -12,6 +12,7 @@ const emit = defineEmits<{
   preview: []; refresh: [];
 }>();
 const steps = computed(() => ownerSteps(props.business, props.calendar, props.readiness));
+const starting = computed(() => !props.business.openingHours.length && !props.business.employees.length);
 const done = computed(() => steps.value.filter(step => step.done).length);
 const today = ref(new Date());
 const appointments = ref<AppointmentCalendarEntry[]>();
@@ -59,10 +60,17 @@ onMounted(() => load());
       <SkyArt/>
       <div>
         <div class="owner-kicker"><YiboIcon name="logo"/> AI receptionist</div>
+        <template v-if="starting">
+          <h2>Welcome to YIBO</h2>
+          <p>Tell us when you’re open and who takes appointments.</p>
+          <button class="primary" @click="emit('go','settings')">Set up my business</button>
+        </template>
+        <template v-else>
         <h2>{{ readiness?.ready ? 'Ready for a test call' : 'Set up your receptionist' }}</h2>
         <p>{{ readiness?.ready ? 'Check your greeting and try an appointment request.' : 'Choose how YIBO welcomes callers and books appointments.' }}</p>
         <button class="primary" @click="emit('preview')"><YiboIcon name="agent"/>Test receptionist</button>
         <button class="text-action" @click="emit('go','agent')">Edit greeting <YiboIcon name="next"/></button>
+        </template>
       </div>
     </div>
     <div class="owner-grid" :class="{staff:!admin}">
