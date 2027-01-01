@@ -19,11 +19,11 @@ export async function registerGoogleCalendarRoutes(server: FastifyInstance, app:
   );
 
   server.get<{ Querystring: { code?: string; state?: string; error?: string } }>("/api/integrations/google/callback", async (request, reply) => {
-    const complete = app.googleOAuth && request.query.code && request.query.state
-      ? await app.googleOAuth.completeAuthorization(request.query.code, request.query.state)
+    const complete = app.googleOAuth && !request.query.error && request.query.code && request.query.state
+      ? await app.googleOAuth.completeAuthorization(request.query.code, request.query.state, app.tenantId)
       : null;
     const outcome = complete && !request.query.error ? "connected" : "failed";
-    const returnTo = complete?.returnTo ?? (request.query.state ? app.googleOAuth?.returnToForState(request.query.state) : null);
+    const returnTo = complete?.returnTo ?? (request.query.state ? app.googleOAuth?.returnToForState(request.query.state, app.tenantId) : null);
     if (!returnTo) return reply.code(400).send({ error: { code: "GOOGLE_OAUTH_STATE_INVALID" } });
     const destination = new URL(returnTo);
     destination.searchParams.set("calendar", outcome);

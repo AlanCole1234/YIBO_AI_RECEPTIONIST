@@ -8,7 +8,7 @@ export interface StoredBusinessConfiguration {
 
 export type SaveBusinessConfigurationResult =
   | { saved: true; version: number }
-  | { saved: false; currentVersion: number | null; reason?: "CALENDAR_ROUTE_IN_USE" };
+  | { saved: false; currentVersion: number | null; reason?: "CALENDAR_ROUTE_IN_USE" | "NUMBER_UNAVAILABLE" };
 
 export interface BusinessRepository {
   findByTenantId(tenantId: TenantId): Promise<VersionedBusinessProfile | null>;

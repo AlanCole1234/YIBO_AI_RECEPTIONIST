@@ -25,7 +25,9 @@ export const createAdminGuard = (app: YiboApplication, requiredRole: AdminRole) 
       await reply.code(403).send({ error: { code: "ROLE_REQUIRED" } });
       return;
     }
-    if (isMutation(request.method) && verified.principal.roles.includes("read_only")) {
+    // Ending your own session does not modify business records. Origin and tenant checks still apply.
+    const signingOut = request.method === "POST" && request.routeOptions.url === "/api/auth/logout";
+    if (isMutation(request.method) && !signingOut && verified.principal.roles.includes("read_only")) {
       await reply.code(403).send({ error: { code: "READ_ONLY_ROLE" } });
       return;
     }

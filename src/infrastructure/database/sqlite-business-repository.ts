@@ -1,3 +1,4 @@
+import { numberConflict } from "./regional-database.js";
 import { SqliteAppointmentRepository } from "./sqlite-appointment-repository.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -44,6 +45,7 @@ export class SqliteBusinessRepository implements BusinessRepository {
     this.inTransaction(() => {
       const existing = this.database.prepare(`SELECT configuration_version FROM businesses
         WHERE region_id = ? AND tenant_id = ?`).get(this.region, canonical.tenantId) as { configuration_version: number } | undefined;
+      if (this.numberConflict(canonical)) throw Error("Number already assigned. No changes made.");
       if (this.routeChangeBlocked(canonical)) throw new Error("CALENDAR_ROUTE_IN_USE");
       if (existing) {
         this.database.prepare(`UPDATE businesses SET business_id = ?, profile_json = ?,
@@ -66,6 +68,9 @@ export class SqliteBusinessRepository implements BusinessRepository {
       if (current?.configuration_version !== expectedVersion) {
         return { saved: false as const, currentVersion: current?.configuration_version ?? null };
       }
+      if (this.numberConflict(canonical)) {
+        return { saved: false as const, currentVersion: expectedVersion, reason: "NUMBER_UNAVAILABLE" as const };
+      }
       if (this.routeChangeBlocked(canonical)) {
         return { saved: false as const, currentVersion: expectedVersion, reason: "CALENDAR_ROUTE_IN_USE" as const };
       }
@@ -83,6 +88,10 @@ export class SqliteBusinessRepository implements BusinessRepository {
     });
   }
 
+  private numberConflict(profile: VersionedBusinessProfile): boolean {
+    return numberConflict(this.database, this.region, profile.tenantId, calledNumberAssignments(profile).map(item => item.phone));
+  }
+
   private routeChangeBlocked(profile: VersionedBusinessProfile): boolean {
     const row = this.database.prepare(`SELECT profile_json FROM businesses WHERE region_id = ? AND tenant_id = ?`)
       .get(this.region, profile.tenantId) as ProfileRow | undefined;
@@ -91,12 +100,13 @@ export class SqliteBusinessRepository implements BusinessRepository {
   }
 
   private syncCalledNumbers(profile: VersionedBusinessProfile): void {
+    const assignments = calledNumberAssignments(profile);
     this.database.prepare("DELETE FROM called_numbers WHERE region_id = ? AND tenant_id = ?")
       .run(this.region, profile.tenantId);
     const insert = this.database.prepare(
       "INSERT INTO called_numbers(region_id, tenant_id, location_id, phone) VALUES (?, ?, ?, ?)",
     );
-    for (const assignment of calledNumberAssignments(profile)) {
+    for (const assignment of assignments) {
       insert.run(this.region, profile.tenantId, assignment.locationId, assignment.phone);
     }
   }

@@ -16,6 +16,19 @@ const signedState = (returnTo: string, expiresAt = Date.now() + 60_000): string 
 };
 
 describe("GoogleOAuthService", () => {
+  it("requires the receiving workspace to match before exchanging a Calendar authorization", async () => {
+    const tokens = new MemoryTokenStore();
+    const exchange = vi.fn<typeof fetch>();
+    const service = new GoogleOAuthService(config, tokens, exchange);
+    const url = service.authorizationUrl("sunrise", "http://localhost:5173");
+    const state = new URL(url!).searchParams.get("state")!;
+    expect(service.returnToForState(state, "sunrise")).toBe("http://localhost:5173");
+    expect(service.returnToForState(state, "mesa")).toBeNull();
+    expect(await service.completeAuthorization("example", state, "mesa")).toBeNull();
+    expect(exchange).not.toHaveBeenCalled();
+    expect(tokens.value).toBeNull();
+  });
+
   it.each([null, [], { access_token: 42, refresh_token: "synthetic" },
     { access_token: "synthetic", refresh_token: {} },
     { access_token: "synthetic", refresh_token: "synthetic", expires_in: "3600" },

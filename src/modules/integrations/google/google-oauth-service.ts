@@ -40,9 +40,9 @@ export class GoogleOAuthService {
     return `https://accounts.google.com/o/oauth2/v2/auth?${query}`;
   }
 
-  async completeAuthorization(code: string, state: string): Promise<{ tenantId: string; returnTo: string } | null> {
+  async completeAuthorization(code: string, state: string, expectedTenant?: string): Promise<{ tenantId: string; returnTo: string } | null> {
     const pending = this.readState(state);
-    if (!pending || !code || !this.isConfigured()) return null;
+    if (!pending || (expectedTenant !== undefined && pending.tenantId !== expectedTenant) || !code || !this.isConfigured()) return null;
 
     let token: GoogleToken | null;
     try {
@@ -63,8 +63,9 @@ export class GoogleOAuthService {
     return { tenantId: pending.tenantId, returnTo: pending.returnTo };
   }
 
-  returnToForState(state: string): string | null {
-    return this.readState(state)?.returnTo ?? null;
+  returnToForState(state: string, expectedTenant?: string): string | null {
+    const pending = this.readState(state);
+    return pending && (expectedTenant === undefined || pending.tenantId === expectedTenant) ? pending.returnTo : null;
   }
 
   async accessToken(tenantId: string): Promise<string | null> {

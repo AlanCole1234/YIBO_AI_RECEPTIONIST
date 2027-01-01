@@ -1,3 +1,5 @@
+import { provisionBusiness } from "./provision-business.js";
+import { SqliteBusinessRepository } from "../infrastructure/database/sqlite-business-repository.js";
 import { randomUUID } from "node:crypto";
 import { stdin, stdout } from "node:process";
 import { DEVELOPMENT_BUSINESS, DEVELOPMENT_US_BUSINESS } from "../app/development-fixtures.js";
@@ -9,30 +11,35 @@ import type { RegionId } from "../shared/types/identifiers.js";
 const options = parseArguments(process.argv.slice(2));
 const profile = [DEVELOPMENT_BUSINESS, DEVELOPMENT_US_BUSINESS]
   .find((candidate) => candidate.tenantId === options.tenantId && candidate.region === options.region);
-if (!profile) throw new Error("The tenant must exist in the configured regional bootstrap catalog");
+if (process.env.YIBO_REGION?.trim() && process.env.YIBO_REGION.trim() !== options.region)
+  throw Error("Configured region does not match the requested business.");
+if (process.env.YIBO_TENANT_ID?.trim() && process.env.YIBO_TENANT_ID.trim() !== options.tenantId)
+  throw Error("Configured business does not match the requested business.");
 
 const password = await readSecret("Password (minimum 12 characters): ");
 const database = openRegionalDatabase(options.region);
 try {
   migrateDatabase(database);
-  seedBusiness(database, profile);
-  const service = new AdminCredentialService(
-    new SqliteAdminIdentityRepository(database, options.region),
-    new ScryptPasswordHasher(),
-    () => `admin-${randomUUID()}`,
-  );
-  const created = await service.create({
-    tenantId: options.tenantId,
-    email: options.email,
-    password,
-    roles: [options.role],
-  });
-  stdout.write(`Created ${created.email} for ${created.tenantId} with role ${created.roles.join(",")}\n`);
+  if (options.starter) {
+    await provisionBusiness(database, { ...options.starter, tenantId: options.tenantId, region: options.region,
+      email: options.email, password });
+    stdout.write("Created business and owner. Sign in to complete setup.\n");
+  } else {
+    if (profile) seedBusiness(database, profile);
+    const business = await new SqliteBusinessRepository(database, options.region).findByTenantId(options.tenantId);
+    if (!business?.active || business.region !== options.region || business.tenantId !== options.tenantId)
+      throw Error("Unknown or inactive business.");
+    const service = new AdminCredentialService(
+      new SqliteAdminIdentityRepository(database, options.region), new ScryptPasswordHasher(), () => `admin-${randomUUID()}`,
+    );
+    await service.create({ tenantId: options.tenantId, email: options.email, password, roles: [options.role] });
+    stdout.write("Created account for the selected business.\n");
+  }
 } finally {
   database.close();
 }
 
-function parseArguments(values: string[]): { tenantId: string; email: string; region: RegionId; role: AdminRole } {
+function parseArguments(values: string[]): { tenantId: string; email: string; region: RegionId; role: AdminRole; starter?: { name: string; phone: string } } {
   const valueFor = (name: string): string | undefined => {
     const index = values.indexOf(name);
     return index < 0 ? undefined : values[index + 1];
@@ -45,7 +52,14 @@ function parseArguments(values: string[]): { tenantId: string; email: string; re
     || !isAdminRole(role)) {
     throw new Error(`Usage: pnpm admin:create --tenant <id> --region <MX|US> --email <email> [--role ${ADMIN_ROLES.join("|")}]`);
   }
-  return { tenantId, email, region, role: role as AdminRole };
+  if (values.includes("--new-business") || values.includes("--phone")) {
+    const name = valueFor("--new-business")?.trim();
+    const phone = valueFor("--phone")?.trim();
+    if (!name || name.startsWith("--") || !phone || values.includes("--role"))
+      throw Error("For a new owner include --new-business <name> and --phone <international number>, without --role.");
+    return { tenantId, email, region, role: "owner", starter: { name, phone } };
+  }
+  return { tenantId, email, region, role };
 }
 
 async function readSecret(prompt: string): Promise<string> {

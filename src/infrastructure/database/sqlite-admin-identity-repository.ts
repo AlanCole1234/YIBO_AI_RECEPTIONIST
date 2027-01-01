@@ -29,6 +29,10 @@ export class SqliteAdminIdentityRepository implements AdminIdentityRepository {
   }
 
   async save(identity: AdminIdentity): Promise<void> {
+    this.saveSync(identity);
+  }
+
+  saveSync(identity: AdminIdentity): void {
     this.database.prepare(`INSERT INTO admin_users(region_id, tenant_id, subject, email_normalized,
       password_hash, roles_json, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(region_id, tenant_id, subject) DO UPDATE SET

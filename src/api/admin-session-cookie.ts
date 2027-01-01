@@ -7,7 +7,10 @@ export const adminSessionToken = (request: Pick<FastifyRequest, "headers">): str
   if (!cookie) return undefined;
   for (const part of cookie.split(";")) {
     const [name, ...value] = part.trim().split("=");
-    if (name === COOKIE_NAME) return decodeURIComponent(value.join("="));
+    if (name === COOKIE_NAME) {
+      try { return decodeURIComponent(value.join("=")); }
+      catch { return undefined; }
+    }
   }
   return undefined;
 };

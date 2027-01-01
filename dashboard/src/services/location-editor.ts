@@ -47,6 +47,8 @@ export function createLocationEditor(client = api) {
       state.conflict = error instanceof ApiError && error.code === "CONFIGURATION_VERSION_CONFLICT";
       state.error = state.conflict
         ? "Settings changed on the server. Your edits are still here. Copy any edits you need, then discard this draft and load the latest settings before saving."
+        : error instanceof ApiError && error.code === "NUMBER_UNAVAILABLE"
+          ? "This phone number is unavailable. Check the number with your YIBO administrator."
         : error instanceof ApiError && error.status === 403
           ? "Only a tenant administrator can save location settings."
           : "Location settings were not saved. Check required fields, unique phone numbers, time zones, hours, closure dates, policies and AI rules, then try again.";

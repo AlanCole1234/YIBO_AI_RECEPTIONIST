@@ -16,8 +16,8 @@ not evidence that a deployment or live-provider acceptance test has run.
    `pnpm admin:create --tenant tenant-yibo-demo --region MX --email admin@example.test`.
    Only the password is prompted. Roles include `owner`, `office_manager`,
    `secretary`, `read_only` and the compatible historical roles `tenant_admin` and
-   `operator`; default is `tenant_admin`. The CLI supports bootstrap-catalog tenants, not arbitrary
-   tenant creation. US uses `--tenant tenant-yibo-demo-us --region US`.
+   `operator`; default is `tenant_admin`. For the US demo use `--tenant tenant-yibo-demo-us --region US`.
+   For a new workspace follow [First business account](#first-business-account).
 5. Run `pnpm dev` for API, dashboard and local Voice Lab. Default endpoints are
    `http://localhost:3000`, `http://localhost:5173` and `http://localhost:4317`.
    Avoid a second API process connected to the same ARI application.
@@ -37,6 +37,46 @@ an explicit deployment concern rather than an implicit side effect of the API pr
 Do not restart or reconfigure a working phone deployment as part of documentation
 verification. `pnpm build` checks types and builds dashboard assets; it is not a
 production process supervisor or a deployment command.
+
+## First business account
+
+A YIBO administrator creates each workspace. An owner signs in at the address for their business.
+Each API process serves one configured business. Changing a login email does not switch businesses.
+
+### Rehearse with fictional businesses
+
+From the project directory run `node --import tsx tests/fixtures/two-workspaces.ts`.
+This creates Sunrise Studio and Mesa Workshop in a temporary SQLite database, runs both owners'
+access checks and removes the database. It uses simulated calendars and never starts a phone server.
+Look for “Two independent owner workspaces verified”.
+
+### Create a workspace in a dedicated local test database
+
+1. Use a fresh test directory and a separate regional database. The following example runs from the
+   project directory with a clean environment. It does not read the application's .env file.
+2. Run the example once. Enter a unique password of at least 12 characters at the hidden prompt.
+   Keep it out of shell commands, logs and chat.
+
+```sh
+review_dir="$(mktemp -d)" || exit 1
+env -i PATH="$PATH" YIBO_DATABASE_US="$review_dir/review.sqlite" \
+  node --import tsx src/cli/create-admin.ts --region US --tenant sunrise \
+  --new-business "Sunrise Studio" --phone +19155550140 --email owner@example.test
+```
+
+3. Confirm the command reports that it created the business and owner. The number is a fictional
+   database assignment. The command does not configure a carrier or Asterisk.
+4. For additional accounts in this workspace, use the same database, region and tenant ID.
+   Omit `--new-business` and `--phone`, use a different email and specify the required `--role`.
+5. The configured API needs the matching `YIBO_TENANT_ID`, `YIBO_REGION` and regional database path.
+   Give each business its own host and provider configuration. Do not point this exercise at the
+   phone test environment. No public sign-up or shared workspace switcher is enabled.
+
+The owner completes **Set up my business**, checks the address, hours, time zone and service,
+then connects their own calendar and saves the receptionist greeting. Verify calendar permissions
+and phone readiness separately before accepting calls. A newly provisioned business does not
+inherit a legacy default calendar from the server environment.
+
 
 ## Admin sequence
 

@@ -50,6 +50,14 @@ export class InMemoryBusinessRepository implements BusinessRepository {
     if (currentVersion === undefined || currentVersion !== expectedVersion) {
       return { saved: false as const, currentVersion: currentVersion ?? null };
     }
+    for (const location of canonical.locations) {
+      for (const phone of location.calledNumbers) {
+        const owner = this.tenantByCalledNumber.get(normalizePhoneNumber(phone)!);
+        if (owner && owner !== canonical.tenantId) {
+          return { saved: false as const, currentVersion, reason: "NUMBER_UNAVAILABLE" as const };
+        }
+      }
+    }
     if (changesBookedCalendarRoute(this.byTenant.get(canonical.tenantId)!, canonical, this.references(canonical.tenantId))) {
       return { saved: false as const, currentVersion, reason: "CALENDAR_ROUTE_IN_USE" as const };
     }

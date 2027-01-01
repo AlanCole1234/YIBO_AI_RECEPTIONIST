@@ -125,6 +125,8 @@ describe("launch branch office and Product UX integration", () => {
     if (role === "read_only") {
       for (const suffix of ["cancel", "reschedule", "outcome"]) expect((await request(`/api/locations/default/appointments/anything/${suffix}`, "POST", {})).statusCode).toBe(403);
       expect((await request("/api/appointments", "POST", {})).statusCode).toBe(403);
+      expect((await request("/api/auth/logout", "POST", {})).statusCode).toBe(200);
+      expect((await request("/api/office/directory")).statusCode).toBe(401);
     }
   });
 

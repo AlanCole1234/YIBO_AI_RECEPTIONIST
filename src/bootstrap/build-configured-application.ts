@@ -48,18 +48,33 @@ export async function buildConfiguredApplication(options: BuildApplicationOption
   const businesses = (options.businesses ?? [DEVELOPMENT_BUSINESS, DEVELOPMENT_US_BUSINESS])
     .map(upgradeBusinessProfile);
   const tenantId = options.tenantId ?? DEVELOPMENT_BUSINESS.tenantId;
-  const tenant = businesses.find((profile) => profile.tenantId === tenantId);
-  if (!tenant) throw new Error(`Unknown bootstrap tenant: ${tenantId}`);
-  if (environment.YIBO_REGION?.trim() && environment.YIBO_REGION.trim() !== tenant.region) {
+  const bootstrap = businesses.find(profile => profile.tenantId === tenantId);
+  const configuredRegion = environment.YIBO_REGION?.trim();
+  if (bootstrap && configuredRegion && configuredRegion !== bootstrap.region) {
     throw new Error("YIBO_REGION does not match the configured tenant");
   }
-  const path = environment[`YIBO_DATABASE_${tenant.region}`]?.trim() || defaultDatabasePath(tenant.region);
-  const database = openRegionalDatabase(tenant.region, path);
-  migrateDatabase(database);
+  const region = bootstrap?.region ?? configuredRegion;
+  if ((region !== "US" && region !== "MX") || (!bootstrap && (options.businesses || !options.tenantId))) {
+    throw new Error("Unknown bootstrap tenant or region");
+  }
+  const path = environment[`YIBO_DATABASE_${region}`]?.trim() || defaultDatabasePath(region);
+  const database = openRegionalDatabase(region, path);
+  const businessRepository = new SqliteBusinessRepository(database, region);
+  let tenant: BusinessConfigurationV2;
+  try {
+    migrateDatabase(database);
+    if (bootstrap) seedBusiness(database, bootstrap);
+    const stored = await businessRepository.findByTenantId(tenantId);
+    if (!stored || stored.tenantId !== tenantId || stored.region !== region) throw new Error("Unknown bootstrap tenant");
+    tenant = upgradeBusinessProfile(stored);
+    if (!bootstrap && !tenant.active) throw new Error("Inactive business");
+  } catch (error) {
+    database.close();
+    throw error;
+  }
   configureCallLiveness({ store: new SqliteCallLivenessStore(database) });
-  seedBusiness(database, tenant);
-  const businessRepository = new SqliteBusinessRepository(database, tenant.region);
-  await importLegacyDefaultCalendar(environment, tenantId, businessRepository);
+  // A newly provisioned workspace must connect its own calendar through the verified mapping flow.
+  if (bootstrap) await importLegacyDefaultCalendar(environment, tenantId, businessRepository);
 
   const configurationRepository = options.agentConfigurationRepository
     ?? new SqliteAgentConfigurationRepository(database, tenant.region);
@@ -111,7 +126,7 @@ export async function buildConfiguredApplication(options: BuildApplicationOption
     ...options,
     environment,
     config,
-    businesses,
+    businesses: [tenant],
     businessRepository,
     tenantId,
     agentConfigurationRepository: configurationRepository,

@@ -2,6 +2,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { normalizePhoneNumber } from "../../modules/business/domain/validate-business-profile.js";
 import type { VersionedBusinessProfile } from "../../modules/business/index.js";
 import type { RegionId } from "../../shared/types/identifiers.js";
 
@@ -61,31 +62,44 @@ export function migrateDatabase(database: DatabaseSync): void {
   });
 }
 
+// Called inside the same write transaction as the account or settings change.
+// Legacy rows may include spaces or parentheses, so a literal UNIQUE check alone is insufficient.
+export function numberConflict(database: DatabaseSync, region: RegionId, tenantId: string, numbers: string[]) {
+  const requested = new Set(numbers.map(normalizePhoneNumber));
+  if (!requested.size) return false;
+  const rows = database.prepare("SELECT phone FROM called_numbers WHERE region_id=? AND tenant_id<>?").iterate(region, tenantId);
+  for (const row of rows) {
+    if (requested.has(normalizePhoneNumber(String(row.phone)))) return true;
+  }
+  return false;
+}
+
 export function seedBusiness(database: DatabaseSync, profile: VersionedBusinessProfile): void {
   withWriteTransaction(database, () => {
-    database.prepare(`
+    const inserted = database.prepare(`
       INSERT INTO businesses(region_id, tenant_id, business_id, profile_json)
       VALUES (?, ?, ?, ?)
       ON CONFLICT(region_id, tenant_id) DO NOTHING
     `).run(profile.region, profile.tenantId, profile.businessId, JSON.stringify(profile));
+    // Startup must not restore obsolete numbers or move them between saved locations.
+    if (!inserted.changes) return;
     const insertNumber = database.prepare(
-      "INSERT OR IGNORE INTO called_numbers(region_id, tenant_id, location_id, phone) VALUES (?, ?, ?, ?)",
+      "INSERT INTO called_numbers(region_id, tenant_id, location_id, phone) VALUES (?, ?, ?, ?)",
     );
     const assignments = profile.schemaVersion === 2
       ? profile.locations.flatMap((location) => location.calledNumbers.map((phone) => ({ phone, locationId: location.id })))
       : profile.calledNumbers.map((phone) => ({ phone, locationId: "default" }));
+    if (numberConflict(database, profile.region, profile.tenantId, assignments.map(item => item.phone)))
+      throw Error("Number already assigned. No changes made.");
     for (const { phone, locationId } of assignments) {
       insertNumber.run(profile.region, profile.tenantId, locationId, phone);
-      database.prepare(`UPDATE called_numbers SET location_id = ?
-        WHERE region_id = ? AND tenant_id = ? AND phone = ?`)
-        .run(locationId, profile.region, profile.tenantId, phone);
     }
   });
 }
 
 const SQLITE_BUSY_RETRIES = 3;
 
-function withWriteTransaction(database: DatabaseSync, operation: () => void): void {
+export function withWriteTransaction(database: DatabaseSync, operation: () => void): void {
   withSqliteBusyRetry(() => {
     database.exec("BEGIN IMMEDIATE");
     try {
