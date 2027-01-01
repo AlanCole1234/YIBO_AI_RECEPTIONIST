@@ -13,7 +13,7 @@ const baseEnvironment = (databasePath: string): NodeJS.ProcessEnv => ({
   GOOGLE_CLIENT_ID: "client",
   GOOGLE_CLIENT_SECRET: "secret",
   GOOGLE_REDIRECT_URI: "https://app.example.test/api/integrations/google/callback",
-  YIBO_TOKEN_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef",
+  YIBO_TOKEN_ENCRYPTION_KEY: "0123456789abcdef".repeat(4),
   YIBO_ADMIN_SESSION_KEY: "abcdef0123456789abcdef0123456789",
   YIBO_DASHBOARD_ORIGIN: "https://app.example.test",
   RESEND_API_KEY: "test-resend-key",
@@ -37,17 +37,41 @@ function run(env: NodeJS.ProcessEnv) {
   });
 }
 
+function initializedDatabase() {
+  const path = join(mkdtempSync(join(tmpdir(), "yibo-release-preflight-")), "synthetic.sqlite");
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const db = new DatabaseSync(path);
+  db.exec("CREATE TABLE businesses(region_id TEXT, tenant_id TEXT); INSERT INTO businesses VALUES ('MX','tenant-yibo-demo')");
+  db.close();
+  return path;
+}
+
 describe("release preflight", () => {
   it("accepts a complete production-shaped environment", () => {
-    const directory = mkdtempSync(join(tmpdir(), "yibo-release-preflight-"));
-    const databasePath = join(directory, "yibo-mx.sqlite");
-    writeFileSync(databasePath, "");
+    const databasePath = initializedDatabase();
     const result = run(baseEnvironment(databasePath));
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain("Release preflight passed");
   });
 
+  it("rejects an empty database before a release can seed it", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "yibo-release-preflight-")), "empty.sqlite");
+    writeFileSync(path, "");
+    expect(run(baseEnvironment(path)).stderr).toContain("initialized YIBO database");
+  });
+
+  it("rejects reuse of the token key for admin sessions", () => {
+    const env = baseEnvironment(initializedDatabase());
+    env.YIBO_ADMIN_SESSION_KEY = env.YIBO_TOKEN_ENCRYPTION_KEY;
+    expect(run(env).stderr).toContain("distinct");
+  });
+
   it.each([
+    ["YIBO_TENANT_ID", "other-tenant"],
+    ["YIBO_DATABASE_MX", "./relative.sqlite"],
+    ["YIBO_TOKEN_ENCRYPTION_KEY", "private-marker".repeat(4)],
+    ["YIBO_ADMIN_SESSION_KEY", "private-marker".padEnd(40)],
+    ["YIBO_EXTERNAL_TRANSFER", "enabled"],
     ["YIBO_DASHBOARD_ORIGIN", "https://app.example.test/path"],
     ["YIBO_DASHBOARD_ORIGIN", "https://synthetic:private-marker@app.example.test"],
     ["GOOGLE_REDIRECT_URI", "https://app.example.test/wrong-callback"],
@@ -55,8 +79,7 @@ describe("release preflight", () => {
     ["ASTERISK_ARI_URL", "http://synthetic:private-marker@10.0.0.10:8088/ari"],
     ["YIBO_CALL_RECORDING", "on"], ["YIBO_OUTBOUND_DIALING", "enabled"],
   ])("rejects incompatible %s configuration without echoing its value", (key, value) => {
-    const directory = mkdtempSync(join(tmpdir(), "yibo-release-preflight-"));
-    const path = join(directory, "synthetic.sqlite"); writeFileSync(path, "");
+    const path = initializedDatabase();
     const result = run({ ...baseEnvironment(path), [key]: value });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain(key);

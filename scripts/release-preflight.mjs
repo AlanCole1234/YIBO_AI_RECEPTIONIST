@@ -1,5 +1,8 @@
 import { existsSync, statSync } from "node:fs";
 
+import { isAbsolute } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
 const env = process.env;
 const errors = [];
 const required = [
@@ -36,11 +39,15 @@ if (env.YIBO_RUNTIME !== "openai-realtime") {
   errors.push("YIBO_RUNTIME must be openai-realtime for production acceptance");
 }
 
-for (const name of ["YIBO_TOKEN_ENCRYPTION_KEY", "YIBO_ADMIN_SESSION_KEY"]) {
-  if (env[name] && Buffer.byteLength(env[name], "utf8") < 32) {
-    errors.push(`${name} must contain at least 32 bytes`);
-  }
+const tokenKey = env.YIBO_TOKEN_ENCRYPTION_KEY?.trim();
+const sessionKey = env.YIBO_ADMIN_SESSION_KEY?.trim();
+if (tokenKey && !/^[a-f0-9]{64}$/i.test(tokenKey)) {
+  errors.push("YIBO_TOKEN_ENCRYPTION_KEY must be 64 hexadecimal characters");
 }
+if (sessionKey && Buffer.byteLength(sessionKey, "utf8") < 32) {
+  errors.push("YIBO_ADMIN_SESSION_KEY must contain at least 32 bytes after trimming");
+}
+if (tokenKey && tokenKey === sessionKey) errors.push("Use distinct token encryption and admin session keys");
 
 try {
   const origin = new URL(env.YIBO_DASHBOARD_ORIGIN ?? "");
@@ -78,10 +85,20 @@ if (region && ["MX", "US"].includes(region)) {
   const databaseName = `YIBO_DATABASE_${region}`;
   const databasePath = env[databaseName]?.trim();
   if (!databasePath) errors.push(`${databaseName} is required for a production release`);
+  else if (!isAbsolute(databasePath)) errors.push(`${databaseName} must be an absolute path`);
   else if (!existsSync(databasePath)) errors.push(`${databaseName} does not exist`);
   else {
-    try { if (!statSync(databasePath).isFile()) errors.push(`${databaseName} must be a regular file`); }
-    catch { errors.push(`${databaseName} could not be inspected`); }
+    let db;
+    try {
+      if (!statSync(databasePath).isFile()) errors.push(`${databaseName} must be a regular file`);
+      else {
+        db = new DatabaseSync(databasePath, { readOnly: true });
+        if (!db.prepare("SELECT 1 FROM businesses WHERE region_id = ? AND tenant_id = ?").get(region, env.YIBO_TENANT_ID?.trim() ?? "")) {
+          errors.push(`${databaseName} has no matching YIBO_TENANT_ID and YIBO_REGION`);
+        }
+      }
+    } catch { errors.push(`${databaseName} must be a readable, initialized YIBO database`); }
+    finally { db?.close(); }
   }
 }
 
@@ -101,7 +118,7 @@ if (env.PORT) {
 
 // Match the runtime's inbound-only, no-recording safety contract.
 const disabledValues = new Set(["", "0", "false", "off", "disabled", "no"]);
-for (const name of ["YIBO_CALL_RECORDING", "YIBO_OUTBOUND_DIALING"]) {
+for (const name of ["YIBO_CALL_RECORDING", "YIBO_OUTBOUND_DIALING", "YIBO_EXTERNAL_TRANSFER"]) {
   if (!disabledValues.has(env[name]?.trim().toLowerCase() ?? "")) errors.push(`${name} must remain disabled`);
 }
 

@@ -50,6 +50,9 @@ export async function buildConfiguredApplication(options: BuildApplicationOption
   const tenantId = options.tenantId ?? DEVELOPMENT_BUSINESS.tenantId;
   const tenant = businesses.find((profile) => profile.tenantId === tenantId);
   if (!tenant) throw new Error(`Unknown bootstrap tenant: ${tenantId}`);
+  if (environment.YIBO_REGION?.trim() && environment.YIBO_REGION.trim() !== tenant.region) {
+    throw new Error("YIBO_REGION does not match the configured tenant");
+  }
   const path = environment[`YIBO_DATABASE_${tenant.region}`]?.trim() || defaultDatabasePath(tenant.region);
   const database = openRegionalDatabase(tenant.region, path);
   migrateDatabase(database);

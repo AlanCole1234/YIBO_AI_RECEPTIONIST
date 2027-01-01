@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { bookingRecoveryTask } from "./operations/booking-recovery-task.js";
 import { buildConfiguredApplication } from "./bootstrap/build-configured-application.js";
 import { acquireInstanceLock } from "./bootstrap/instance-lock.js";
 import { createApiServer } from "./api/index.js";
@@ -20,9 +21,9 @@ await server.listen({ port, host });
 console.log(`YIBO API listening on ${host}:${port}`);
 console.log(`Local tenant: ${application.tenantId}`);
 
-const stuckBookingRecovery = setInterval(() => {
-  void application.appointments.recoverStuckBookings(application.tenantId).catch(() => undefined);
-}, 60_000);
+const stuckBookingRecovery = setInterval(bookingRecoveryTask(
+  () => application.appointments.recoverStuckBookings(application.tenantId),
+), 60_000);
 stuckBookingRecovery.unref();
 
 let stopping = false;

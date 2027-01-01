@@ -12,3 +12,6 @@ data/*.sqlite-shm
 data/*.sqlite-wal
 data/
 deploy/asterisk/rendered/
+
+# Host-specific copies of deployment templates
+*.env
