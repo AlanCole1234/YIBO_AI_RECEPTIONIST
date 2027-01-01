@@ -2,6 +2,7 @@ import "dotenv/config";
 import { bookingRecoveryTask } from "./operations/booking-recovery-task.js";
 import { buildConfiguredApplication } from "./bootstrap/build-configured-application.js";
 import { acquireInstanceLock } from "./bootstrap/instance-lock.js";
+import { registerPhoneProbe } from "./api/routes/health.js";
 import { createApiServer } from "./api/index.js";
 
 const releaseInstanceLock = process.env.YIBO_INSTANCE_LOCK === "1"
@@ -17,6 +18,9 @@ const application = await buildConfiguredApplication({
 });
 const server = await createApiServer(application);
 
+if (process.env.YIBO_PRIVATE_BETA === "1" && host === "127.0.0.1") {
+  registerPhoneProbe(server, () => application.telephony.isConnected?.() === true);
+}
 await server.listen({ port, host });
 console.log(`YIBO API listening on ${host}:${port}`);
 console.log(`Local tenant: ${application.tenantId}`);

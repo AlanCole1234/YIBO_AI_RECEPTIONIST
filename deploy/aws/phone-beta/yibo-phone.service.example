@@ -3,6 +3,7 @@
 Description=YIBO phone beta and API
 Wants=network-online.target
 After=network-online.target
+RequiresMountsFor=/var/lib/yibo
 StartLimitIntervalSec=120
 StartLimitBurst=4
 
@@ -13,10 +14,11 @@ Group=yibo-api
 WorkingDirectory=/opt/yibo/current
 LoadCredential=phone.env:/etc/yibo/phone.env
 Environment=DOTENV_CONFIG_PATH=/dev/null
-ExecStartPre=/usr/bin/node --env-file=${CREDENTIALS_DIRECTORY}/phone.env scripts/release-preflight.mjs
+ExecStartPre=/usr/bin/node --env-file=${CREDENTIALS_DIRECTORY}/phone.env deploy/aws/phone-beta/preflight.mjs
 ExecStart=/usr/bin/node --env-file=${CREDENTIALS_DIRECTORY}/phone.env --import tsx src/main.ts
-Restart=on-failure
-RestartSec=10
+# Space retries beyond the burst window during sustained provider outages.
+Restart=always
+RestartSec=35
 KillSignal=SIGTERM
 TimeoutStopSec=45
 UMask=0077

@@ -12,7 +12,7 @@
 	}
 
 	# No route to the private development voice harness or ARI.
-	@private path /voice /voice/* /ari /ari/*
+	@private path /internal /internal/* /voice /voice/* /ari /ari/*
 	handle @private {
 		respond 404
 	}

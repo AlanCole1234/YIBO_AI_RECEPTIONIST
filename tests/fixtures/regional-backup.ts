@@ -225,6 +225,14 @@ try {
       assert.equal(result.status, 1); assert(!existsSync(invocation)); assert.equal(readdirSync(staging).length, 0);
     } else {
       assert.equal(result.status, scenario === "job-incomplete-upload" ? 1 : 0);
+      const receipt = join(staging, "last-upload.json");
+      if (scenario === "job-incomplete-upload") assert(!existsSync(receipt));
+      else {
+        const status = JSON.parse(readFileSync(receipt, "utf8"));
+        assert.deepEqual(status.sources, [s.path]);
+        assert.equal(status.release, release);
+        assert(Number.isFinite(Date.parse(status.createdAt)));
+      }
       const snapshots = readdirSync(staging).filter(name => lstatSync(join(staging, name)).isDirectory());
       assert.equal(snapshots.length, 1, "successful and failed uploads both preserve the local snapshot");
       await verifyRegionalBackup(join(staging, snapshots[0]!));

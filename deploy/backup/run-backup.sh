@@ -32,6 +32,7 @@ node --import tsx src/cli/database-backup.ts verify --directory "$snapshot"
 # All nonzero restic exits (including incomplete backup) fail the service.
 if restic --repository-file "$RESTIC_REPOSITORY_FILE" --password-file "$RESTIC_PASSWORD_FILE" \
   backup --tag yibo-regional -- "$snapshot" >"$snapshot-upload.log" 2>&1; then
+  node deploy/backup/record-upload.mjs "$snapshot"
   printf '%s\n' '{"event":"backup.upload.complete"}'
 else
   printf '%s\n' '{"event":"backup.failed","code":"OFF_HOST_UPLOAD_FAILED"}' >&2

@@ -1,0 +1,18 @@
+[Unit]
+Description=YIBO private beta health and backup metrics
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=yibo-api
+Group=yibo-api
+WorkingDirectory=/opt/yibo/current
+EnvironmentFile=/etc/yibo/monitor.env
+ExecStart=/usr/bin/node deploy/aws/phone-beta/monitor.mjs --publish
+TimeoutStartSec=40
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+UMask=0077
+LimitCORE=0
