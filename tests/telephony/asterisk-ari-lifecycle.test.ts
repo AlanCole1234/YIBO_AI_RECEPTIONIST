@@ -39,6 +39,30 @@ describe("ARI control connection lifecycle", () => {
     expect(client.isConnected()).toBe(true);
   });
 
+  it.each([true, false])("reconciles only previously owned callers on reconnect (valid inventory %s)", async valid => {
+    const { client, peers, log } = await fixture();
+    const handler = vi.fn(async (_event: { type: string }) => {});
+    client.onEvent(handler);
+    const inventory = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+      name: valid ? "synthetic-app" : "other", channel_ids: ["still-here", "unknown-private-id"],
+    }));
+    await client.connect();
+    for (const id of ["gone", "still-here"]) {
+      peers[0]!.send(JSON.stringify({ type: "StasisStart", channel: { id, name: "PJSIP/lab" } }));
+    }
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(2));
+    handler.mockClear(); log.mockClear();
+    peers[0]!.terminate();
+    await vi.waitFor(() => expect(log).toHaveBeenCalledWith(
+      valid ? "telephony.ari.untracked_channel" : "telephony.ari.reconciliation_failed",
+      ...(valid ? [] : [{ code: "CONNECTION_FAILED" }]),
+    ), { timeout: 2500 });
+    expect(inventory).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledTimes(valid ? 1 : 0);
+    if (valid) expect(handler).toHaveBeenCalledWith(expect.objectContaining({ type: "CHANNEL_DESTROYED", channelId: "gone" }));
+    expect(JSON.stringify(log.mock.calls)).not.toContain("unknown-private-id");
+  });
+
   it("detects a silent peer using ping/pong and reconnects", async () => {
     const realInterval = globalThis.setInterval;
     let heartbeat: (() => void) | undefined;
@@ -92,6 +116,7 @@ describe("ARI control connection lifecycle", () => {
     peers[0]!.send(JSON.stringify({ type: "ApplicationReplaced", application: "synthetic-app" }));
     await vi.waitFor(() => expect(client.isConnected()).toBe(false));
     expect(log).toHaveBeenCalledWith("telephony.ari.application_replaced");
+    await expect(client.connect()).rejects.toThrow("ownership lost");
     expect(log.mock.calls.some(([event]) => event === "telephony.ari.reconnect_scheduled")).toBe(false);
   });
 

@@ -27,10 +27,16 @@ export class TelephonyHumanTransferAdapter implements HumanTransferPort {
     }
 
     await this.calls.updateState(input.callId, "TRANSFERRING", this.clock.now().toISOString());
+    const restoreConversation = async () => {
+      // StasisEnd can arrive before the transfer request returns.
+      if ((await this.calls.findByCallId(input.callId))?.state === "TRANSFERRING") {
+        await this.calls.updateState(input.callId, "IN_CONVERSATION", this.clock.now().toISOString());
+      }
+    };
     try {
       const transferred = await this.telephony.transfer(input.callId, location.value.location.transferDestination);
       if (!transferred.ok) {
-        await this.calls.updateState(input.callId, "IN_CONVERSATION", this.clock.now().toISOString());
+        await restoreConversation();
         return failure({
           code: "TRANSFER_FAILED" as const,
           retryable: transferred.error.code === "PROVIDER_UNAVAILABLE" && transferred.error.retryable,
@@ -39,7 +45,7 @@ export class TelephonyHumanTransferAdapter implements HumanTransferPort {
       await this.calls.updateState(input.callId, "TRANSFERRED", this.clock.now().toISOString());
       return success(undefined);
     } catch {
-      await this.calls.updateState(input.callId, "IN_CONVERSATION", this.clock.now().toISOString());
+      await restoreConversation();
       return failure({ code: "TRANSFER_FAILED" as const, retryable: true });
     }
   }

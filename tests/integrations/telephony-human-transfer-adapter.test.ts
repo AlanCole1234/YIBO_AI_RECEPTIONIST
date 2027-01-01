@@ -39,6 +39,23 @@ describe("TelephonyHumanTransferAdapter", () => {
     ]);
   });
 
+  it("does not reopen a completed call if transfer failure arrives after hangup", async () => {
+    const business = configuredBusiness();
+    const calls = new InMemoryCallRepository();
+    await calls.create(activeCall(business));
+    const adapter = new TelephonyHumanTransferAdapter(
+      new BusinessDirectoryService(new InMemoryBusinessRepository([business])), calls,
+      gateway(async () => {
+        await calls.updateState("call-1", "COMPLETED", new Date().toISOString());
+        throw Error("synthetic late error");
+      }),
+    );
+    expect(await adapter.transferToConfiguredDestination({
+      tenantId: business.tenantId, locationId: "default", callId: "call-1",
+    })).toMatchObject({ ok: false });
+    expect((await calls.findByCallId("call-1"))?.state).toBe("COMPLETED");
+  });
+
   it("returns to conversation when the gateway fails", async () => {
     const business = configuredBusiness();
     const calls = new InMemoryCallRepository();

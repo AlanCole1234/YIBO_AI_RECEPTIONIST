@@ -17,6 +17,9 @@ export interface AsteriskAriClientOptions {
 export class AsteriskAriClient implements ConnectableAsteriskClient, AsteriskMediaClient {
   private readonly handlers: Array<(event: AsteriskEvent) => Promise<void>> = [];
   private readonly externalMediaChannelIds = new Set<string>();
+  private readonly callerIds = new Set<string>();
+  private previouslyConnected = false;
+  private replaced = false;
   private socket?: WebSocket;
   private connecting?: Promise<void>;
   private reconnectTimer?: NodeJS.Timeout;
@@ -37,6 +40,7 @@ export class AsteriskAriClient implements ConnectableAsteriskClient, AsteriskMed
   onEvent(handler: (event: AsteriskEvent) => Promise<void>): void { this.handlers.push(handler); }
 
   async connect(): Promise<void> {
+    if (this.replaced) throw new Error("ARI ownership lost; operator review required");
     if (this.socket?.readyState === WebSocket.OPEN) return;
     if (this.connecting) return this.connecting;
     this.closing = false;
@@ -98,6 +102,32 @@ export class AsteriskAriClient implements ConnectableAsteriskClient, AsteriskMed
     if (this.isConnected()) {
       this.log("telephony.ari.connected");
       this.log("telephony.ari.application_subscribed");
+      if (this.previouslyConnected) void this.reconcileChannels(socket);
+      this.previouslyConnected = true;
+    }
+  }
+
+  // Asterisk does not replay missed StasisEnd events. Only release local
+  // resources for known callers; a snapshot cannot authorize a new call.
+  private async reconcileChannels(socket: WebSocket): Promise<void> {
+    const prior = [...this.callerIds];
+    try {
+      const app = await this.requestJson(`/ari/applications/${encodeURIComponent(this.options.application)}`, { method: "GET" });
+      if (socket !== this.socket || !this.isConnected()) return;
+      if (app.name !== this.options.application || !Array.isArray(app.channel_ids)
+        || !app.channel_ids.every(id => typeof id === "string")) throw new Error("Invalid ARI inventory");
+      const current = new Set(app.channel_ids);
+      if ([...current].some(id => !this.callerIds.has(id) && !this.externalMediaChannelIds.has(id))) {
+        this.log("telephony.ari.untracked_channel");
+      }
+      for (const channelId of prior) {
+        if (socket !== this.socket || !this.isConnected()) return;
+        if (current.has(channelId) || !this.callerIds.delete(channelId)) continue;
+        this.log("telephony.ari.missed_channel_end");
+        await this.emit({ type: "CHANNEL_DESTROYED", channelId, occurredAt: new Date().toISOString() });
+      }
+    } catch {
+      this.log("telephony.ari.reconciliation_failed", { code: "CONNECTION_FAILED" });
     }
   }
 
@@ -128,12 +158,14 @@ export class AsteriskAriClient implements ConnectableAsteriskClient, AsteriskMed
     catch (error) { if (!isNotFound(error)) throw error; }
   }
   async transfer(channelId: string, target: { kind: "phone" | "extension"; value: string }): Promise<void> {
-    // Phone targets go to a dialplan context that hangs up until a trunk is enabled.
-    // PJSIP/<number> is not a carrier route and must not be dialed from this process.
-    const endpoint = target.kind === "phone"
-      ? `Local/${target.value.replace(/\D/g, "")}@yibo-outbound-transfer`
-      : `Local/${target.value}@yibo-internal`;
-    await this.request(`/ari/channels/${encodeURIComponent(channelId)}/redirect?endpoint=${encodeURIComponent(endpoint)}`, { method: "POST" });
+    // ARI redirect requires matching channel technologies. Continue the
+    // inbound leg in the reviewed internal dialplan instead of redirecting
+    // PJSIP to Local. The inbound-only template has no external trunk.
+    if (target.kind !== "extension" || !/^2[0-9]{2}$/.test(target.value)) {
+      throw new Error("Destination unavailable in the inbound-only dialplan");
+    }
+    const query = new URLSearchParams({ context: "yibo-internal", extension: target.value, priority: "1" });
+    await this.request(`/ari/channels/${encodeURIComponent(channelId)}/continue?${query}`, { method: "POST" });
   }
 
   async createMixingBridge(): Promise<{ bridgeId: string }> {
@@ -180,7 +212,7 @@ export class AsteriskAriClient implements ConnectableAsteriskClient, AsteriskMed
   private async requestResponse(path: string, init: RequestInit): Promise<Response> {
     const authorization = `Basic ${Buffer.from(`${this.options.username}:${this.options.password}`).toString("base64")}`;
     // Keep the deadline active through response-body consumption as well.
-    const response = await fetch(new URL(path, this.baseUrl), { ...init, headers: { authorization }, signal: AbortSignal.timeout(4_000) });
+    const response = await fetch(new URL(path, this.baseUrl), { ...init, headers: { authorization }, redirect: "error", signal: AbortSignal.timeout(4_000) });
     if (!response.ok) throw Object.assign(new Error(`Asterisk ARI request failed (${response.status})`), { code: response.status === 404 ? "CHANNEL_NOT_FOUND" : "CONNECTION_UNAVAILABLE", retryable: response.status >= 500 });
     return response;
   }
@@ -191,6 +223,7 @@ export class AsteriskAriClient implements ConnectableAsteriskClient, AsteriskMed
     if (!isRecord(event)) return;
     if (event.type === "ApplicationReplaced" && event.application === this.options.application) {
       // Another owner must not trigger an endless subscription-stealing loop.
+      this.replaced = true;
       this.log("telephony.ari.application_replaced");
       this.close();
       return;
@@ -218,6 +251,7 @@ export class AsteriskAriClient implements ConnectableAsteriskClient, AsteriskMed
         this.log("telephony.ari.external_media_stasis_ignored", { channelId, channelName, channelTechnology: technology });
         return;
       }
+      this.callerIds.add(channelId);
       const caller = channel.caller as Record<string, unknown> | undefined;
       const dialplan = channel.dialplan as Record<string, unknown> | undefined;
       const calledNumber = typeof args[0] === "string" && args[0] !== "yibo-external-media"
@@ -226,6 +260,7 @@ export class AsteriskAriClient implements ConnectableAsteriskClient, AsteriskMed
       const value: AsteriskEvent = { type: "CHANNEL_ENTERED_APPLICATION", channelId, callerNumber: String(caller?.number ?? "unknown"), dialedNumber: calledNumber, occurredAt };
       void this.emit(value);
     } else if (event.type === "StasisEnd" || event.type === "ChannelDestroyed") {
+      this.callerIds.delete(channelId);
       this.externalMediaChannelIds.delete(channelId);
       this.log(event.type === "StasisEnd" ? "telephony.ari.stasis_end" : "telephony.ari.channel_destroyed", { channelId });
       void this.emit({ type: "CHANNEL_DESTROYED", channelId, occurredAt });
