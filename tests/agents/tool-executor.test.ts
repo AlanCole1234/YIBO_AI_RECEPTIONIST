@@ -617,6 +617,42 @@ describe("ToolExecutorImpl", () => {
 
 
 describe("exact requested time", () => {
+  it("accepts only the latest verified reference for this caller and consumes it on success", async () => {
+    const { appointments, findAvailableSlots, createAppointment } = fixture();
+    const validateSlot = vi.fn(async () => success({ employeeId: "employee-1", startAt: confirmedAppointment.startAt,
+      endAt: confirmedAppointment.endAt, validatedAt: "2026-01-01T00:00:00Z" }));
+    const executor = new ToolExecutorImpl({ findAvailableSlots, validateSlot } as unknown as SchedulingService, appointments,
+      { transferToConfiguredDestination: vi.fn() }, new BusinessDirectoryService(new InMemoryBusinessRepository([{ ...business, timezone: "America/Denver" }])));
+    const check = async () => {
+      const result = await executor.execute(context, { name: "check_availability", toolCallId: "check", arguments: {
+        dateExpression: "2026-08-10", requestedLocalDateTime: "2026-08-10T09:00",
+      } });
+      if (!result.ok) throw Error("Expected verified availability");
+      return (result.data as { requestedSlot: { slotReference: string } }).requestedSlot.slotReference;
+    };
+    const book = (slotReference: string, scope = context, extra = {}) => executor.execute(scope,
+      { name: "create_appointment", toolCallId: "book", arguments: { slotReference, ...extra } });
+    const stale = await check();
+    const current = await check();
+    const rejected = { ok: false, error: { code: "SLOT_NOT_REVALIDATED" } };
+    expect(await book(stale)).toMatchObject(rejected);
+    expect(await book(current, { ...context, callId: "other" })).toMatchObject(rejected);
+    expect(await book(current, context, { startAt: "2026-08-10T09:00Z" })).toMatchObject(rejected);
+    expect(createAppointment).not.toHaveBeenCalled();
+    expect(await book(current)).toMatchObject({ ok: true, data: { confirmed: true } });
+    expect(await book(current)).toMatchObject(rejected);
+    expect(createAppointment).toHaveBeenCalledTimes(1);
+    expect(createAppointment).toHaveBeenCalledWith(expect.objectContaining({ employeeId: "employee-1", startAt: confirmedAppointment.startAt }));
+  });
+
+  it("does not report a confirmed booking without a linked calendar event", async () => {
+    const { executor, createAppointment } = fixture();
+    createAppointment.mockResolvedValueOnce(success({ ...confirmedAppointment, externalCalendarEventId: undefined }));
+    expect(await executor.execute(context, { name: "create_appointment", toolCallId: "unlinked",
+      arguments: { employeeId: "employee-1", startAt: confirmedAppointment.startAt } }))
+      .toMatchObject({ ok: false, error: { code: "APPOINTMENT_NOT_CONFIRMED" } });
+  });
+
   it.each([
     ["America/Denver", "2026-08-10T09:00", "2026-08-10T15:00:00.000Z"],
     ["America/Chicago", "2026-08-10T09:00", "2026-08-10T14:00:00.000Z"],

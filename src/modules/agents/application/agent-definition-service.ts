@@ -80,7 +80,23 @@ export class AgentDefinitionService implements AgentDefinitionFactory {
       toolChoice: tools.length === 0 && channelPolicy.toolChoice === "required" ? "auto" : channelPolicy.toolChoice,
       parallelToolCalls: channelPolicy.parallelToolCalls,
       channel,
-      tools,
+      tools: tools.map(tool => {
+        if (tool.name !== "create_appointment" || !tools.some(t => t.name === "check_availability")) return tool;
+        // Advertise one unambiguous input to Realtime. Legacy explicit calls remain supported.
+        return {
+          ...tool,
+          description: "After the caller confirms contact and exact time, book the latest verified requestedSlot. Only confirmed:true means booked.",
+          inputSchema: {
+            type: "object", additionalProperties: false, required: ["slotReference"],
+            properties: {
+              slotReference: { type: "string", description: "Copy requestedSlot.slotReference from the latest exact check. Never invent or speak it." },
+              ...(confirmationRequiredFor.includes(tool.name) ? {
+                confirmationToken: { type: "string", description: "Only return a token issued for this action after new-turn consent." },
+              } : {}),
+            },
+          },
+        };
+      }),
       toolExecutor: new ConfirmationGateToolExecutor(
         new PolicyEnforcingToolExecutor(
           new PriceDisclosureToolExecutor(

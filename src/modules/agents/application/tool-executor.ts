@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { trustedToolScope } from "./trusted-tool-scope.js";
 import { operationalLog } from "../../../shared/observability/operational-log.js";
 import type { AppointmentService } from "../../appointments/index.js";
@@ -16,7 +17,10 @@ import { resolveNaturalDateRange } from "../domain/natural-date-range.js";
 import { dateTimeInTimezone, localTimeCandidates, normalizeDateTimeForTimezone } from "../../scheduling/domain/time.js";
 
 type Input = Record<string, unknown>;
-type ConfirmableAvailability = { timezone?: string; requestedStartAt?: string; availableStartAts: string[] };
+type ConfirmableAvailability = {
+  verified?: { reference: string; serviceId: string; employeeId: string; startAt: string };
+  timezone?: string; requestedStartAt?: string; availableStartAts: string[];
+};
 
 export class ToolExecutorImpl implements ToolExecutor {
   private readonly confirmableAvailabilityByCall = new Map<string, ConfirmableAvailability>();
@@ -269,7 +273,14 @@ export class ToolExecutorImpl implements ToolExecutor {
         parsedUtcDateTime: requestedStartAt.instant,
       });
     }
+    // Bind the exact selection to the trusted caller. This is not a reservation:
+    // AppointmentService still validates the slot when the caller commits.
+    const verified = requested?.ok ? {
+      reference: randomBytes(8).toString("hex"), serviceId,
+      employeeId: requested.value.employeeId, startAt: requested.value.startAt,
+    } : undefined;
     this.confirmableAvailabilityByCall.set(trustedToolScope(context), {
+      ...(verified ? { verified } : {}),
       ...(business?.ok ? { timezone: business.value.location.timezone } : {}),
       ...(requestedStartAt ? { requestedStartAt: requestedStartAt.instant } : {}),
       availableStartAts: visibleSlots.map((slot) => slot.startAt),
@@ -305,7 +316,7 @@ export class ToolExecutorImpl implements ToolExecutor {
           requestedTimezone: requestedZone,
           callerDisplayStart: typeof requestedZone === "string" ? formatSpokenDateTime(requestedStartAt.instant, requestedZone, businessLocale) : undefined,
           requestedLocalDateTime: input.requestedLocalDateTime,
-          requestedSlot: requested?.ok ? { ...requested.value, timezone: requestedStartAt.timeZone,
+          requestedSlot: requested?.ok ? { ...requested.value, slotReference: verified?.reference, timezone: requestedStartAt.timeZone,
             displayStart: formatSpokenDateTime(requestedStartAt.instant, requestedStartAt.timeZone, businessLocale) } : null,
         } : {}),
       },
@@ -376,16 +387,25 @@ export class ToolExecutorImpl implements ToolExecutor {
     if (!testMode && supportsCustomerLookup && !this.confirmedContactByCall.has(trustedToolScope(context))) {
       return toolError(call, "CONTACT_CONFIRMATION_REQUIRED", "Before booking, collect the caller's full name and callback number, read back the number using the configured phoneReadback style for confirmation, save both with update_customer, then retry this exact verified slot.", false);
     }
-    const input = call.arguments as Input;
+    const availability = this.confirmableAvailabilityByCall.get(trustedToolScope(context));
+    let input = call.arguments as Input;
+    let verifiedServiceId: string | undefined;
+    if ("slotReference" in input) {
+      const slot = availability?.verified;
+      if (!exactKeys(input, ["slotReference"], ["slotReference"]) || !slot || input.slotReference !== slot.reference) {
+        return toolError(call, "SLOT_NOT_REVALIDATED", "Check the exact time again and use only its latest slotReference after caller confirmation.", false);
+      }
+      verifiedServiceId = slot.serviceId;
+      input = { employeeId: slot.employeeId, startAt: slot.startAt };
+    }
     if (!exactKeys(input, ["service", "employeeId", "startAt"], ["employeeId", "startAt"]) ||
         (input.service !== undefined && !text(input.service)) || !text(input.employeeId) || !dateTime(input.startAt)) {
       return invalid(call, "A patient-facing service, employeeId and a valid startAt are required");
     }
-    const serviceId = await this.resolveServiceId(context.tenantId, context.locationId, input.service);
+    const serviceId = verifiedServiceId ?? await this.resolveServiceId(context.tenantId, context.locationId, input.service);
     if (!serviceId) return toolError(call, "SERVICE_NOT_FOUND", "Ask the caller whether this is for a cleaning or a consultation.", false);
     const normalizedStartAt = await this.normalizeDateTime(context.tenantId, context.locationId, input.startAt);
     if (!normalizedStartAt) return invalid(call, "startAt must be a valid clinic-local or offset-aware datetime");
-    const availability = this.confirmableAvailabilityByCall.get(trustedToolScope(context));
     if (availability?.timezone && availability.timezone !== normalizedStartAt.timeZone) {
       return toolError(call, "TIMEZONE_CHANGED", "The business timezone changed after availability was checked. Explain the current timezone and confirm the requested time again.", false);
     }
@@ -430,7 +450,7 @@ export class ToolExecutorImpl implements ToolExecutor {
         : "The appointment could not be confirmed. Do not tell the caller it was booked.";
       return toolError(call, result.error.code, message, retryable);
     }
-    if (result.value.status !== "CONFIRMED") {
+    if (result.value.status !== "CONFIRMED" || !result.value.externalCalendarEventId) {
       return toolError(call, "APPOINTMENT_NOT_CONFIRMED", "The appointment is not confirmed. Do not present it as booked.", false);
     }
     this.confirmableAvailabilityByCall.delete(trustedToolScope(context));

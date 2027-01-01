@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { operationalRecord } from "../../src/shared/observability/operational-log.js";
 
 describe("operationalRecord", () => {
+  it("keeps booking failure categories without recording caller input or slot references", () => {
+    const record = operationalRecord("conversation.tool", {
+      code: "INVALID_TOOL_ARGUMENTS", arguments: { slotReference: "private-reference", name: "Alex Test" },
+    });
+    expect(record.code).toBe("INVALID_TOOL_ARGUMENTS");
+    expect(JSON.stringify(record)).not.toMatch(/private-reference|Alex Test/);
+    expect(operationalRecord("conversation.tool", { code: "Alex Test" }).code).toBe("OTHER");
+  });
+
   it("drops token-shaped strings instead of copying them into a log record", () => {
     const record = operationalRecord("calendar.booking.completed", {
       phase: "completed",

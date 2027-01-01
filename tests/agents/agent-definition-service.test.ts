@@ -61,7 +61,10 @@ describe("AgentDefinitionService", () => {
       channel: "phone",
       tools: expect.arrayContaining([
         expect.objectContaining({ name: "check_availability" }),
-        expect.objectContaining({ name: "create_appointment" }),
+        expect.objectContaining({
+          name: "create_appointment",
+          inputSchema: expect.objectContaining({ required: ["slotReference"], additionalProperties: false }),
+        }),
         expect.objectContaining({ name: "cancel_appointment" }),
         expect.objectContaining({ name: "transfer_to_human" }),
       ]),

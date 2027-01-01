@@ -116,7 +116,9 @@ describe("integrated phone booking through Google Calendar", () => {
         rangeStart: "2026-09-21T00:00:00Z", rangeEnd: "2026-09-22T00:00:00Z", requestedLocalDateTime: scenario.localStart.slice(0, 16) });
       expect(availability).toMatchObject({ ok: true, data: { requestedTimeAvailable: true, requestedStartAt: scenario.utcStart } });
       expect(await tool("contact", "update_customer", { name: "Synthetic Patient", phone: "+12025550199" })).toMatchObject({ ok: true });
-      const booking = { service: "Consultation", employeeId: "employee-us-1", startAt: scenario.localStart };
+      if (!availability.ok) throw new Error("Expected verified slot");
+      const booking = { slotReference: (availability.data as { requestedSlot: { slotReference: string } }).requestedSlot.slotReference };
+      expect(booking.slotReference).toEqual(expect.any(String));
       const gate = await tool("request-booking", "create_appointment", booking);
       if (gate.ok || !gate.error.confirmationToken) throw new Error("Expected backend confirmation gate");
       expect(gate.error.code).toBe("CONFIRMATION_REQUIRED");
