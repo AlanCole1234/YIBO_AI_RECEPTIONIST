@@ -93,7 +93,12 @@ export class DefaultCustomerService implements CustomerService {
     const existing = await this.repository.findById(command.tenantId, command.customerId);
     if (!existing) return { ok: false, error: { code: "CUSTOMER_NOT_FOUND" } };
 
-    const phone = command.phone === undefined ? existing.phone : normalizePhone(command.phone);
+    const supplied = command.phone === undefined ? existing.phone : normalizePhone(command.phone);
+    // Keep the inbound E.164 identity when a caller repeats the same NANP
+    // number domestically. Never match unrelated customers by suffix.
+    const phone = /^\+1\d{10}$/.test(existing.phone)
+      && (supplied === existing.phone.slice(2) || supplied === existing.phone.slice(1))
+      ? existing.phone : supplied;
     const phoneOwner = await this.repository.findByPhone(command.tenantId, phone);
     if (phoneOwner && phoneOwner.id !== existing.id) {
       return { ok: false, error: { code: "PHONE_ALREADY_EXISTS" } };

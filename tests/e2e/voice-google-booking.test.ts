@@ -115,7 +115,7 @@ describe("integrated phone booking through Google Calendar", () => {
       const availability = await tool("availability", "check_availability", { service: "Consultation", employeeId: "employee-us-1",
         rangeStart: "2026-09-21T00:00:00Z", rangeEnd: "2026-09-22T00:00:00Z", requestedLocalDateTime: scenario.localStart.slice(0, 16) });
       expect(availability).toMatchObject({ ok: true, data: { requestedTimeAvailable: true, requestedStartAt: scenario.utcStart } });
-      expect(await tool("contact", "update_customer", { name: "Synthetic Patient", phone: "+12025550199" })).toMatchObject({ ok: true });
+      expect(await tool("contact", "update_customer", { name: "Synthetic Patient", phone: "2025550199" })).toMatchObject({ ok: true });
       if (!availability.ok) throw new Error("Expected verified slot");
       const booking = { slotReference: (availability.data as { requestedSlot: { slotReference: string } }).requestedSlot.slotReference };
       expect(booking.slotReference).toEqual(expect.any(String));
@@ -146,8 +146,16 @@ describe("integrated phone booking through Google Calendar", () => {
       expect(persisted).toMatchObject({ ok: true, value: { status: "CONFIRMED", locationId: scenario.locationId,
         customerId: "customer-voice-booking", employeeId: "employee-us-1", priceAmountMinor: scenario.price,
         startAt: scenario.utcStart, externalCalendarEventId: events[0]!.id, source: "AI_CALL", sourceCallId: "voice-booking-call" } });
-      expect(await app.customers.findOrCreateByPhone({ tenantId: profile.tenantId, phone: "+12025550199" }))
-        .toMatchObject({ ok: true, value: { id: "customer-voice-booking", name: "Synthetic Patient" } });
+      const returning = await app.customers.findOrCreateByPhone({ tenantId: profile.tenantId, phone: "+12025550199" });
+      expect(returning).toMatchObject({ ok: true, value: { id: "customer-voice-booking", name: "Synthetic Patient" } });
+      if (!returning.ok) throw Error("Missing returning customer");
+      const nextCall = { tenantId: profile.tenantId, locationId: scenario.locationId,
+        callId: "returning-voice-call", customerId: returning.value.id, turnSequence: 1 };
+      const prepared = await app.agents.prepare(nextCall);
+      if (!prepared.ok) throw Error("Missing follow-up agent");
+      expect(await prepared.value.toolExecutor.execute(nextCall, {
+        name: "list_customer_appointments", toolCallId: "lookup", arguments: {},
+      })).toMatchObject({ ok: true, data: { appointments: [{ startAt: scenario.utcStart, reference: "upcoming-1" }] } });
       expect(events[0]).toMatchObject({ summary: "Consultation — Synthetic Patient",
         start: { dateTime: scenario.localStart, timeZone: scenario.zone },
         extendedProperties: { private: { yiboAppointmentId: "appointment-voice-booking", yiboTenantId: profile.tenantId } } });

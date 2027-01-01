@@ -12,6 +12,30 @@ function createService(ids = ["customer-1", "customer-2", "customer-3"]) {
 }
 
 describe("DefaultCustomerService", () => {
+  it.each(["915-555-0123", "1 (915) 555-0123", "+1 915 555 0123"])(
+    "retains the same returning caller after confirming %s", async phone => {
+      const { service } = createService();
+      const incoming = { tenantId: "tenant-a", phone: "+19155550123" };
+      const first = await service.findOrCreateByPhone(incoming);
+      if (!first.ok) throw Error("Expected test caller");
+      const updated = await service.updateCustomer({
+        tenantId: incoming.tenantId, customerId: first.value.id, name: "Alex Test", phone,
+      });
+      expect(updated).toMatchObject({ ok: true, value: { phone: incoming.phone } });
+      expect(await service.findOrCreateByPhone(incoming)).toMatchObject({
+        ok: true, value: { id: first.value.id, name: "Alex Test" },
+      });
+    },
+  );
+
+  it("does not identify a different callback number by country code alone", async () => {
+    const { service } = createService();
+    const first = await service.findOrCreateByPhone({ tenantId: "tenant-a", phone: "+19155550123" });
+    if (!first.ok) throw Error("Expected test caller");
+    expect(await service.updateCustomer({ tenantId: "tenant-a", customerId: first.value.id, phone: "9155550124" }))
+      .toMatchObject({ ok: true, value: { phone: "9155550124" } });
+  });
+
   it("creates a normalized customer and returns it on an idempotent phone lookup", async () => {
     const { service } = createService();
 
