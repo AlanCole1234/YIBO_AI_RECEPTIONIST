@@ -1,5 +1,14 @@
 # REL-002 — final software-roadmap closure audit
 
+## Phone beta review — January 1, 2027 UTC
+
+Local software through `e0135c2` passed 972 tests, both typechecks and the build.
+One opt-in live OpenAI test was skipped. Review the [current release evidence](PRODUCTION_RELEASE_ACCEPTANCE.md)
+and [phone guide](BETA_PHONE_TEST.md) before another call. The earlier isolated
+booking, single move and cancellation required customer repair. Fresh live
+acceptance, Linux CI on the new SHA and AWS recovery evidence are still open.
+No deployment or routing change was made.
+
 ## Linux validation follow-up
 
 Owner-approved publication and [Linux CI run 53](https://github.com/AlanCole1234/YIBO_AI_RECEPTIONIST/actions/runs/53051154010)

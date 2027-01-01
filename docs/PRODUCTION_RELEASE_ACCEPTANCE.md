@@ -4,7 +4,31 @@ This document is the final operator checklist for YIBO production release. It re
 what the repository can verify automatically and what still requires the intended live
 environment. Do not mark a live item complete from mocked or synthetic-provider tests.
 
-## Linux software gate — passed December 31, 2026
+## Phone beta review — January 1, 2027 UTC
+
+**Release decision: hold production.** Start with the [six-call guide](BETA_PHONE_TEST.md)
+and the [AWS operator runbook](AWS_PHONE_BETA_RUNBOOK.md). Software commits
+`e080355` and `e0135c2` passed the Mac test run (972 passed, one opt-in live
+OpenAI test skipped), backend and dashboard typechecks, and build. The production
+preflight was exercised with disposable configuration only. The earlier Linux
+result below predates the phone fixes. Rerun it at the reviewed release SHA.
+
+| Gate | Evidence | Still required |
+|---|---|---|
+| Google and contact identity | Earlier isolated 7001 calls created a 9 AM Denver event, moved the same event once to 10 AM and cancelled it in both systems. A duplicate caller record required manual repair. | Fresh booking after the +1 fix, two moves of the same entry, cancellation, every deployed calendar route and route-change protection. |
+| Voice | Four earlier isolated sessions logged cleanup. Across 17 turns, median speech-stop to first model audio was 717 ms and p95 was 2,807 ms. First audio to first outbound RTP packet p95 was 6.46 ms. | These timings exclude the handset and network playback. Test perceived latency, locale, interruption during speech and tools, repeated confirmations, one farewell, and both hangup paths on the final build. |
+| Asterisk | The earlier connection loss left a ringing call requiring manual cleanup. Synthetic reconnect tests cover lost end events, unknown channel alerts, malformed inventory and replacement. | Rehearse a dropped link, readiness loss, owner conflict, and restart. Unknown channels require operator inspection. Do not infer safe caller identity from inventory or terminate unrelated calls. |
+| Transfer | The candidate uses the internal dialplan for staff extensions 200–299 and rejects external numbers and lab routes. A late failure after hangup no longer restores a completed conversation. | 7001 has transfers disabled. With approval, verify an actual staff answer and two-way audio on a separate controlled route. A successful handoff request does not establish an answer. |
+| Failure handling | Offline tests cover overlapping appointments, duplicate provider output, failed writes and moves, cancellation rejection, RTP failure, runtime disconnect, and delayed booking recovery. | On a controlled test system verify no false success, no duplicate writes, no orphaned resources and no provider retry changing an existing booking. Run the email, role and browser checks below. |
+| Hosting | Disposable SQLite restore and preflight passed. Blank AWS configuration fails closed. | Review the Linux service, inspect private ingress, validate credentials and readiness, test alert delivery, off-host restore and reboot on the target. No AWS changes were made. |
+
+Asterisk documents a channel-type mismatch for redirects and provides a
+[dialplan continuation operation](https://docs.asterisk.org/Latest_API/API_Documentation/Asterisk_REST_Interface/Channels_REST_API/#continueindialplan).
+Confirm the actual PBX implements the reviewed [internal dialplan](../deploy/asterisk/extensions.conf)
+before enabling any staff transfer. The isolated Mac process has not been restarted
+onto these commits. Its test-only launcher has earlier local changes outside the release commits.
+
+## Historical Linux software gate — passed December 31, 2026
 
 Published candidate `5dc2b9d373edd99cbf00b41460c9340ef8ed38b8` passed
 [Ubuntu CI run 53](https://github.com/AlanCole1234/YIBO_AI_RECEPTIONIST/actions/runs/53051154010):
@@ -21,7 +45,7 @@ both typechecks and build pass. Linux CI has not run: explicit approval to publi
 the isolated branch to the public GitHub repository is pending after automatic
 approval review rejected the push. No deployment, routing or live service changes.
 
-## Latest local candidate — December 31, 2026
+## Earlier local candidate — December 31, 2026
 
 Branch `codex/beta-readiness-audit`, runtime fixes `a695a00`, preflight `2902241`;
 base `6807006`. **942/942 offline tests**, both typechecks and dashboard build pass

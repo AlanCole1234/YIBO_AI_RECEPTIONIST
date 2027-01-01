@@ -3,7 +3,16 @@
 Este archivo es la fuente de verdad viva del avance. Los documentos `BASELINE_*`
 son históricos y los ADR registran decisiones; ninguno sustituye este tablero.
 
-## Linux beta validation passed — December 31, 2026 (current)
+## Phone beta review — January 1, 2027 UTC
+
+Local software through `e0135c2` passed 972 tests, both typechecks and the build.
+One opt-in live OpenAI test was skipped. Review the [current release evidence](PRODUCTION_RELEASE_ACCEPTANCE.md)
+and [phone guide](BETA_PHONE_TEST.md) before another call. The earlier isolated
+booking, single move and cancellation required customer repair. Fresh live
+acceptance, Linux CI on the new SHA and AWS recovery evidence are still open.
+No deployment or routing change was made.
+
+## Linux beta validation passed — December 31, 2026 (historical)
 
 - Owner approved publication; `codex/beta-readiness-audit` is now on GitHub.
 - Exact commit `5dc2b9d`: Ubuntu/Linux x64, Node 22.13.0, pnpm 11.19.0;
